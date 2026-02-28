@@ -44,13 +44,6 @@ function ensureBadge() {
     <div id="${BADGE_ID}">
       <div class="tc-head">
         <div class="tc-brand">
-          <div class="tc-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M4 12h16"></path>
-              <path d="M8 8h8"></path>
-              <path d="M8 16h5"></path>
-            </svg>
-          </div>
           <div>
             <span class="tc-label">OpenAI-style</span>
             <span class="tc-title">Chat Tokens</span>
@@ -76,7 +69,10 @@ function ensureBadge() {
       </div>
       <div class="tc-footer">
         <span data-tc-messages>0 messages</span>
-        <span data-tc-status>waiting</span>
+        <div class="tc-footer-right">
+          <span data-tc-mode>loading</span>
+          <span data-tc-status>waiting</span>
+        </div>
       </div>
     </div>
   `;
@@ -88,10 +84,10 @@ function ensureBadge() {
     total: root.querySelector("[data-tc-total]"),
     user: root.querySelector("[data-tc-user]"),
     assistant: root.querySelector("[data-tc-assistant]"),
-    mode: root.querySelector("[data-tc-mode]"),
     totalWords: root.querySelector("[data-tc-total-words]"),
     userWords: root.querySelector("[data-tc-user-words]"),
     assistantWords: root.querySelector("[data-tc-assistant-words]"),
+    mode: root.querySelector("[data-tc-mode]"),
     messages: root.querySelector("[data-tc-messages]"),
     status: root.querySelector("[data-tc-status]")
   };

@@ -12,10 +12,10 @@
 }
 
 #tc-badge {
-  width: 264px;
-  padding: 14px;
+  width: 292px;
+  padding: 18px 18px 16px;
   border: 1px solid rgba(148, 163, 184, 0.22);
-  border-radius: 20px;
+  border-radius: 26px;
   color: #0f172a;
   background:
     radial-gradient(circle at top right, rgba(253, 224, 71, 0.28), transparent 34%),
@@ -36,26 +36,14 @@
 
 .tc-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 24px;
 }
 
 .tc-brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.tc-icon {
-  width: 36px;
-  height: 36px;
-  display: grid;
-  place-items: center;
-  border-radius: 12px;
-  background: linear-gradient(135deg, rgba(251, 191, 36, 0.95), rgba(14, 165, 233, 0.95));
-  color: #082f49;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  flex: 1;
+  min-width: 0;
 }
 
 .tc-label {
@@ -69,33 +57,34 @@
 
 .tc-title {
   display: block;
-  margin-top: 2px;
-  font-size: 14px;
-  line-height: 1.2;
+  margin-top: 8px;
+  font-size: 18px;
+  line-height: 1.08;
   font-weight: 700;
 }
 
 .tc-total {
   text-align: right;
+  flex-shrink: 0;
 }
 
 .tc-value {
   display: block;
-  font-size: 28px;
-  line-height: 1;
+  font-size: 30px;
+  line-height: 0.95;
   font-weight: 800;
 }
 
 .tc-meta {
   display: block;
-  margin-top: 2px;
+  margin-top: 10px;
   font-size: 11px;
   opacity: 0.72;
 }
 
 .tc-submeta {
   display: block;
-  margin-top: 3px;
+  margin-top: 6px;
   font-size: 10px;
   opacity: 0.64;
 }
@@ -103,13 +92,13 @@
 .tc-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 12px;
+  gap: 12px;
+  margin-top: 18px;
 }
 
 .tc-stat {
-  padding: 10px 11px;
-  border-radius: 14px;
+  padding: 16px 18px 14px;
+  border-radius: 22px;
   background: rgba(255, 255, 255, 0.45);
   border: 1px solid rgba(255, 255, 255, 0.22);
 }
@@ -121,21 +110,21 @@
 
 .tc-stat-label {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   opacity: 0.72;
 }
 
 .tc-stat-value {
   display: block;
-  margin-top: 4px;
-  font-size: 18px;
+  margin-top: 10px;
+  font-size: 22px;
   line-height: 1;
   font-weight: 700;
 }
 
 .tc-stat-meta {
   display: block;
-  margin-top: 6px;
+  margin-top: 10px;
   font-size: 10px;
   opacity: 0.64;
 }
@@ -143,10 +132,19 @@
 .tc-footer {
   display: flex;
   justify-content: space-between;
+  align-items: flex-end;
   gap: 12px;
-  margin-top: 10px;
+  margin-top: 18px;
   font-size: 11px;
   opacity: 0.72;
+}
+
+.tc-footer-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  text-align: right;
 }
 
 @media (max-width: 640px) {
@@ -156,11 +154,15 @@
   }
 
   #tc-badge {
-    width: 226px;
-    padding: 12px;
+    width: 250px;
+    padding: 16px 16px 14px;
   }
 
   .tc-value {
-    font-size: 24px;
+    font-size: 26px;
+  }
+
+  .tc-title {
+    font-size: 16px;
   }
 }
