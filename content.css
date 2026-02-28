@@ -93,6 +93,13 @@
   opacity: 0.72;
 }
 
+.tc-submeta {
+  display: block;
+  margin-top: 3px;
+  font-size: 10px;
+  opacity: 0.64;
+}
+
 .tc-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -124,6 +131,13 @@
   font-size: 18px;
   line-height: 1;
   font-weight: 700;
+}
+
+.tc-stat-meta {
+  display: block;
+  margin-top: 6px;
+  font-size: 10px;
+  opacity: 0.64;
 }
 
 .tc-footer {

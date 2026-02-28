@@ -24,6 +24,9 @@ function createEmptyStats() {
     totalTokens: 0,
     userTokens: 0,
     assistantTokens: 0,
+    totalWords: 0,
+    userWords: 0,
+    assistantWords: 0,
     messageCount: 0,
     mode: "loading",
     lastUpdated: null
@@ -56,16 +59,19 @@ function ensureBadge() {
         <div class="tc-total">
           <span class="tc-value" data-tc-total>0</span>
           <span class="tc-meta" data-tc-mode>loading</span>
+          <span class="tc-submeta" data-tc-total-words>0 words</span>
         </div>
       </div>
       <div class="tc-grid">
         <div class="tc-stat">
           <span class="tc-stat-label">User</span>
           <span class="tc-stat-value" data-tc-user>0</span>
+          <span class="tc-stat-meta" data-tc-user-words>0 words</span>
         </div>
         <div class="tc-stat">
           <span class="tc-stat-label">Assistant</span>
           <span class="tc-stat-value" data-tc-assistant>0</span>
+          <span class="tc-stat-meta" data-tc-assistant-words>0 words</span>
         </div>
       </div>
       <div class="tc-footer">
@@ -83,6 +89,9 @@ function ensureBadge() {
     user: root.querySelector("[data-tc-user]"),
     assistant: root.querySelector("[data-tc-assistant]"),
     mode: root.querySelector("[data-tc-mode]"),
+    totalWords: root.querySelector("[data-tc-total-words]"),
+    userWords: root.querySelector("[data-tc-user-words]"),
+    assistantWords: root.querySelector("[data-tc-assistant-words]"),
     messages: root.querySelector("[data-tc-messages]"),
     status: root.querySelector("[data-tc-status]")
   };
@@ -115,6 +124,10 @@ function normalizeText(text) {
   return text.replace(/\u00a0/g, " ").replace(/\n{3,}/g, "\n\n").trim();
 }
 
+function countWords(text) {
+  return (text.match(/[\p{L}\p{M}\p{N}]+(?:['’-][\p{L}\p{M}\p{N}]+)*/gu) || []).length;
+}
+
 function getMessageNodes() {
   return Array.from(document.querySelectorAll(MESSAGE_SELECTOR));
 }
@@ -138,6 +151,9 @@ async function collectStats() {
     totalTokens: 0,
     userTokens: 0,
     assistantTokens: 0,
+    totalWords: 0,
+    userWords: 0,
+    assistantWords: 0,
     messageCount: 0,
     mode: "o200k_base",
     lastUpdated: Date.now()
@@ -157,21 +173,26 @@ async function collectStats() {
 
     if (!cached || cached.signature !== signature) {
       const contentTokens = text ? tokenizer.countTokens(text) : 0;
+      const wordCount = countWords(text);
       cached = {
         signature,
         role,
-        totalTokens: contentTokens + TOKENS_PER_MESSAGE
+        totalTokens: contentTokens + TOKENS_PER_MESSAGE,
+        wordCount
       };
       messageCache.set(node, cached);
     }
 
     stats.messageCount += 1;
     stats.totalTokens += cached.totalTokens;
+    stats.totalWords += cached.wordCount;
 
     if (role === "user") {
       stats.userTokens += cached.totalTokens;
+      stats.userWords += cached.wordCount;
     } else {
       stats.assistantTokens += cached.totalTokens;
+      stats.assistantWords += cached.wordCount;
     }
   }
 
@@ -195,6 +216,9 @@ function renderStats() {
   badgeNodes.user.textContent = formatCount(currentStats.userTokens);
   badgeNodes.assistant.textContent = formatCount(currentStats.assistantTokens);
   badgeNodes.mode.textContent = currentStats.mode;
+  badgeNodes.totalWords.textContent = `${formatCount(currentStats.totalWords)} words`;
+  badgeNodes.userWords.textContent = `${formatCount(currentStats.userWords)} words`;
+  badgeNodes.assistantWords.textContent = `${formatCount(currentStats.assistantWords)} words`;
   badgeNodes.messages.textContent = `${formatCount(currentStats.messageCount)} messages`;
   badgeNodes.status.textContent = currentStats.ready ? "live" : "loading";
 }
