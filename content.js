@@ -51,7 +51,6 @@ function ensureBadge() {
         </div>
         <div class="tc-total">
           <span class="tc-value" data-tc-total>0</span>
-          <span class="tc-meta" data-tc-mode>loading</span>
           <span class="tc-submeta" data-tc-total-words>0 words</span>
         </div>
       </div>
@@ -69,10 +68,7 @@ function ensureBadge() {
       </div>
       <div class="tc-footer">
         <span data-tc-messages>0 messages</span>
-        <div class="tc-footer-right">
-          <span data-tc-mode>loading</span>
-          <span data-tc-status>waiting</span>
-        </div>
+        <span class="tc-footer-mode" data-tc-mode>loading tokenizer</span>
       </div>
     </div>
   `;
@@ -88,8 +84,7 @@ function ensureBadge() {
     userWords: root.querySelector("[data-tc-user-words]"),
     assistantWords: root.querySelector("[data-tc-assistant-words]"),
     mode: root.querySelector("[data-tc-mode]"),
-    messages: root.querySelector("[data-tc-messages]"),
-    status: root.querySelector("[data-tc-status]")
+    messages: root.querySelector("[data-tc-messages]")
   };
 
   syncTheme();
@@ -211,12 +206,11 @@ function renderStats() {
   badgeNodes.total.textContent = formatCount(currentStats.totalTokens);
   badgeNodes.user.textContent = formatCount(currentStats.userTokens);
   badgeNodes.assistant.textContent = formatCount(currentStats.assistantTokens);
-  badgeNodes.mode.textContent = currentStats.mode;
   badgeNodes.totalWords.textContent = `${formatCount(currentStats.totalWords)} words`;
   badgeNodes.userWords.textContent = `${formatCount(currentStats.userWords)} words`;
   badgeNodes.assistantWords.textContent = `${formatCount(currentStats.assistantWords)} words`;
   badgeNodes.messages.textContent = `${formatCount(currentStats.messageCount)} messages`;
-  badgeNodes.status.textContent = currentStats.ready ? "live" : "loading";
+  badgeNodes.mode.textContent = currentStats.ready ? currentStats.mode : "loading tokenizer";
 }
 
 async function updateStats() {
