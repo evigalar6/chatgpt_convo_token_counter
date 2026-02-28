@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ChatGPT Token Counter</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main class="popup">
+      <section class="hero">
+        <div class="hero-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 12h16"></path>
+            <path d="M8 8h8"></path>
+            <path d="M8 16h5"></path>
+          </svg>
+        </div>
+        <div>
+          <p class="eyebrow">OpenAI-style</p>
+          <h1>Token Counter</h1>
+        </div>
+      </section>
+
+      <section class="toggle-card">
+        <div>
+          <p class="card-title">Floating badge</p>
+          <p class="card-copy">Show or hide the counter on the conversation page.</p>
+        </div>
+        <label class="switch">
+          <input id="badgeToggle" type="checkbox">
+          <span class="switch-ui"></span>
+        </label>
+      </section>
+
+      <section class="stats">
+        <article class="stat stat-total">
+          <p>Total</p>
+          <strong id="totalTokens">0</strong>
+        </article>
+        <article class="stat">
+          <p>User</p>
+          <strong id="userTokens">0</strong>
+        </article>
+        <article class="stat">
+          <p>Assistant</p>
+          <strong id="assistantTokens">0</strong>
+        </article>
+      </section>
+
+      <section class="footer-card">
+        <p id="statusLine">Open ChatGPT to read conversation tokens.</p>
+      </section>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
