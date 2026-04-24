@@ -137,6 +137,14 @@
   white-space: nowrap;
 }
 
+.tc-debug {
+  margin-top: 10px;
+  font-size: 9px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  opacity: 0.56;
+}
+
 @media (max-width: 640px) {
   #tc-root {
     top: 12px;

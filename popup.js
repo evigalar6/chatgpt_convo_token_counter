@@ -64,7 +64,7 @@ async function refreshPopup() {
     const stats = await sendToTab(tab.id, { type: "refreshStats" });
     badgeToggle.checked = Boolean(stats?.badgeVisible);
     setStats(stats);
-    setStatus(`${formatCount(stats?.messageCount)} visible messages counted with ${stats?.mode || "tokenizer"}.`);
+    setStatus(`${formatCount(stats?.messageCount)} messages counted with ${stats?.mode || "tokenizer"}.`);
   } catch (error) {
     setStats(null);
     setStatus("Reload the ChatGPT tab once so the content script can attach.");

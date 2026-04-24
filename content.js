@@ -4,12 +4,19 @@ const SETTINGS_KEY = "badgeVisible";
 const MESSAGE_SELECTOR = '[data-message-author-role="user"], [data-message-author-role="assistant"]';
 const TOKENS_PER_MESSAGE = 3;
 const TOKENS_FOR_REPLY_PRIMER = 3;
+const HIDDEN_METADATA_KEYS = [
+  "is_visually_hidden_from_conversation",
+  "is_user_system_message",
+  "is_contextual_answers_system_message"
+];
 
 let updateScheduled = false;
+let updateInProgress = false;
+let pendingUpdate = false;
 let currentStats = createEmptyStats();
 let settings = { badgeVisible: true };
 let badgeNodes;
-const messageCache = new WeakMap();
+const turnCache = new Map();
 
 const tokenizerPromise = import(chrome.runtime.getURL("vendor/tokenizer.mjs"))
   .then((module) => module.createTokenizer())
@@ -29,7 +36,20 @@ function createEmptyStats() {
     assistantWords: 0,
     messageCount: 0,
     mode: "loading",
+    source: "loading",
+    debug: createEmptyDebug(),
     lastUpdated: null
+  };
+}
+
+function createEmptyDebug() {
+  return {
+    source: "loading",
+    turnsExported: 0,
+    mappingNodes: 0,
+    messagesArrayLength: 0,
+    currentNode: null,
+    fallbacks: []
   };
 }
 
@@ -70,6 +90,7 @@ function ensureBadge() {
         <span data-tc-messages>0 messages</span>
         <span class="tc-footer-mode" data-tc-mode>loading tokenizer</span>
       </div>
+      <div class="tc-debug" data-tc-debug>Debug source: loading</div>
     </div>
   `;
 
@@ -84,7 +105,8 @@ function ensureBadge() {
     userWords: root.querySelector("[data-tc-user-words]"),
     assistantWords: root.querySelector("[data-tc-assistant-words]"),
     mode: root.querySelector("[data-tc-mode]"),
-    messages: root.querySelector("[data-tc-messages]")
+    messages: root.querySelector("[data-tc-messages]"),
+    debug: root.querySelector("[data-tc-debug]")
   };
 
   syncTheme();
@@ -128,6 +150,376 @@ function extractRole(node) {
   return role === "user" || role === "assistant" ? role : null;
 }
 
+function getConversationId() {
+  const match = window.location.pathname.match(/\/(?:c|chat)\/([^/?#]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+async function fetchJson(url, options = {}) {
+  const response = await fetch(url, {
+    credentials: "include",
+    cache: "no-store",
+    ...options,
+    headers: {
+      Accept: "application/json",
+      ...(options.headers || {})
+    }
+  });
+
+  if (!response.ok) {
+    throw new Error(`${response.status} ${response.statusText}`);
+  }
+
+  return response.json();
+}
+
+async function getSessionAccessToken() {
+  const session = await fetchJson(`${window.location.origin}/api/auth/session`);
+  return session?.accessToken || session?.access_token || null;
+}
+
+async function getBackendConversation() {
+  const conversationId = getConversationId();
+  if (!conversationId) {
+    throw new Error("No conversation id in URL");
+  }
+
+  const accessToken = await getSessionAccessToken();
+  if (!accessToken) {
+    throw new Error("No session access token");
+  }
+
+  return fetchJson(`${window.location.origin}/backend-api/conversation/${conversationId}`, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "OAI-Language": navigator.language || "en-US"
+    }
+  });
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isHiddenMessage(message, node) {
+  const metadata = {
+    ...(isPlainObject(node?.metadata) ? node.metadata : {}),
+    ...(isPlainObject(message?.metadata) ? message.metadata : {})
+  };
+
+  return HIDDEN_METADATA_KEYS.some((key) => metadata[key] === true || metadata[key] === "true");
+}
+
+function extractMessageRole(message) {
+  const role = message?.author?.role || message?.role || message?.sender?.role;
+  return role === "user" || role === "assistant" ? role : null;
+}
+
+function extractTextPart(part) {
+  if (typeof part === "string") {
+    return part;
+  }
+
+  if (!isPlainObject(part)) {
+    return "";
+  }
+
+  if (typeof part.text === "string") {
+    return part.text;
+  }
+
+  if (typeof part.content === "string") {
+    return part.content;
+  }
+
+  if (Array.isArray(part.parts)) {
+    return part.parts.map(extractTextPart).filter(Boolean).join("\n");
+  }
+
+  return "";
+}
+
+function extractMessageText(message) {
+  const content = message?.content;
+
+  if (typeof content === "string") {
+    return normalizeText(content);
+  }
+
+  if (!isPlainObject(content)) {
+    return "";
+  }
+
+  const parts = Array.isArray(content.parts) ? content.parts : null;
+  if (parts) {
+    return normalizeText(parts.map(extractTextPart).filter(Boolean).join("\n"));
+  }
+
+  if (typeof content.text === "string") {
+    return normalizeText(content.text);
+  }
+
+  if (typeof content.content === "string") {
+    return normalizeText(content.content);
+  }
+
+  return "";
+}
+
+function toTurn(entry) {
+  const node = isPlainObject(entry) && isPlainObject(entry.message) ? entry : null;
+  const message = node ? node.message : entry;
+  const role = extractMessageRole(message);
+
+  if (!role || isHiddenMessage(message, node)) {
+    return null;
+  }
+
+  const text = extractMessageText(message);
+  if (!text) {
+    return null;
+  }
+
+  return {
+    id: message?.id || node?.id || null,
+    role,
+    text,
+    createTime: message?.create_time || message?.createTime || null
+  };
+}
+
+function normalizeTurns(entries) {
+  const turns = [];
+  const seen = new Set();
+
+  for (const entry of entries || []) {
+    const turn = toTurn(entry);
+    if (!turn) {
+      continue;
+    }
+
+    const key = turn.id || `${turn.role}\n${turn.text}`;
+    if (seen.has(key)) {
+      continue;
+    }
+
+    seen.add(key);
+    turns.push(turn);
+  }
+
+  return turns;
+}
+
+function getMappingNodes(data) {
+  return isPlainObject(data?.mapping) ? data.mapping : null;
+}
+
+function getMappingPath(data) {
+  const mapping = getMappingNodes(data);
+  let currentNode = data?.current_node;
+
+  if (!mapping || !currentNode) {
+    return [];
+  }
+
+  const path = [];
+  const visited = new Set();
+
+  while (currentNode && mapping[currentNode] && !visited.has(currentNode)) {
+    visited.add(currentNode);
+    const node = mapping[currentNode];
+    path.push(node);
+    currentNode = node?.parent;
+  }
+
+  return path.reverse();
+}
+
+function sortMappingNodes(mapping) {
+  return Object.entries(mapping || {})
+    .map(([id, node]) => ({ id, ...node }))
+    .sort((a, b) => {
+      const aTime = a?.message?.create_time || 0;
+      const bTime = b?.message?.create_time || 0;
+      return aTime - bTime;
+    });
+}
+
+function addCandidate(candidates, label, entries) {
+  const turns = normalizeTurns(entries);
+  if (!turns.length) {
+    return;
+  }
+
+  const textLength = turns.reduce((total, turn) => total + turn.text.length, 0);
+  candidates.push({
+    label,
+    turns,
+    score: turns.length * 100000 + textLength
+  });
+}
+
+function findConversationObjects(value, results = [], visited = new Set()) {
+  if (!value || typeof value !== "object" || visited.has(value) || results.length > 20) {
+    return results;
+  }
+
+  visited.add(value);
+
+  if (
+    isPlainObject(value) &&
+    (isPlainObject(value.mapping) || Array.isArray(value.messages) || Array.isArray(value.linear_conversation))
+  ) {
+    results.push(value);
+  }
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      findConversationObjects(item, results, visited);
+    }
+    return results;
+  }
+
+  for (const item of Object.values(value)) {
+    findConversationObjects(item, results, visited);
+  }
+
+  return results;
+}
+
+function parseJsonScript(text) {
+  try {
+    return JSON.parse(text);
+  } catch (_error) {
+    return null;
+  }
+}
+
+function getPageStateConversations() {
+  const conversations = [];
+  const scripts = Array.from(document.querySelectorAll('script[type="application/json"], script#__NEXT_DATA__'));
+
+  for (const script of scripts) {
+    const data = parseJsonScript(script.textContent || "");
+    if (data) {
+      conversations.push(...findConversationObjects(data));
+    }
+  }
+
+  return conversations;
+}
+
+function extractCandidatesFromConversation(data, source) {
+  const candidates = [];
+  const mapping = getMappingNodes(data);
+
+  addCandidate(candidates, `${source}:messages`, data?.messages);
+  addCandidate(candidates, `${source}:linear_conversation`, data?.linear_conversation);
+  addCandidate(candidates, `${source}:mapping_path`, getMappingPath(data));
+
+  if (mapping) {
+    addCandidate(candidates, `${source}:mapping_all`, sortMappingNodes(mapping));
+  }
+
+  return candidates;
+}
+
+function chooseBestCandidate(candidates) {
+  return candidates.sort((a, b) => b.score - a.score)[0] || null;
+}
+
+async function getBackendTurns(debug) {
+  const conversation = await getBackendConversation();
+  const candidates = extractCandidatesFromConversation(conversation, "backend-api");
+  const best = chooseBestCandidate(candidates);
+
+  debug.mappingNodes = Object.keys(conversation?.mapping || {}).length;
+  debug.messagesArrayLength = Array.isArray(conversation?.messages) ? conversation.messages.length : 0;
+  debug.currentNode = conversation?.current_node || null;
+
+  if (!best) {
+    throw new Error("Backend conversation had no user/assistant turns");
+  }
+
+  return {
+    source: "backend-api",
+    turns: best.turns,
+    debug: {
+      ...debug,
+      source: "backend-api",
+      turnsExported: best.turns.length,
+      candidate: best.label
+    }
+  };
+}
+
+function getPageStateTurns(debug) {
+  const candidates = [];
+  const conversations = getPageStateConversations();
+
+  for (const conversation of conversations) {
+    candidates.push(...extractCandidatesFromConversation(conversation, "page-state"));
+  }
+
+  const best = chooseBestCandidate(candidates);
+  if (!best) {
+    throw new Error("Page state had no user/assistant turns");
+  }
+
+  const conversation = conversations[0] || {};
+  return {
+    source: "page-state",
+    turns: best.turns,
+    debug: {
+      ...debug,
+      source: "page-state",
+      turnsExported: best.turns.length,
+      mappingNodes: Object.keys(conversation?.mapping || {}).length,
+      messagesArrayLength: Array.isArray(conversation?.messages) ? conversation.messages.length : 0,
+      currentNode: conversation?.current_node || null,
+      candidate: best.label
+    }
+  };
+}
+
+function getDomTurns(debug) {
+  const turns = getMessageNodes()
+    .map((node) => {
+      const role = extractRole(node);
+      const text = normalizeText(node.innerText || "");
+      return role && text ? { role, text } : null;
+    })
+    .filter(Boolean);
+
+  return {
+    source: "dom",
+    turns,
+    debug: {
+      ...debug,
+      source: "dom",
+      turnsExported: turns.length
+    }
+  };
+}
+
+async function collectConversationTurns() {
+  const debug = createEmptyDebug();
+
+  try {
+    return await getBackendTurns(debug);
+  } catch (error) {
+    debug.fallbacks.push(`backend-api: ${error.message}`);
+  }
+
+  try {
+    return getPageStateTurns(debug);
+  } catch (error) {
+    debug.fallbacks.push(`page-state: ${error.message}`);
+  }
+
+  return getDomTurns(debug);
+}
+
 async function collectStats() {
   const tokenizer = await tokenizerPromise;
   if (!tokenizer) {
@@ -136,6 +528,7 @@ async function collectStats() {
       mode: "tokenizer unavailable"
     };
   }
+  const conversation = await collectConversationTurns();
 
   const stats = {
     ready: true,
@@ -146,23 +539,18 @@ async function collectStats() {
     userWords: 0,
     assistantWords: 0,
     messageCount: 0,
-    mode: "o200k_base",
+    mode: `${conversation.source} · o200k_base`,
+    source: conversation.source,
+    debug: conversation.debug,
     lastUpdated: Date.now()
   };
 
-  const messageNodes = getMessageNodes();
-
-  for (const node of messageNodes) {
-    const role = extractRole(node);
-    if (!role) {
-      continue;
-    }
-
-    const text = normalizeText(node.innerText || "");
+  for (const turn of conversation.turns) {
+    const { role, text } = turn;
     const signature = `${role}\n${text}`;
-    let cached = messageCache.get(node);
+    let cached = turnCache.get(signature);
 
-    if (!cached || cached.signature !== signature) {
+    if (!cached) {
       const contentTokens = text ? tokenizer.countTokens(text) : 0;
       const wordCount = countWords(text);
       cached = {
@@ -171,7 +559,7 @@ async function collectStats() {
         totalTokens: contentTokens + TOKENS_PER_MESSAGE,
         wordCount
       };
-      messageCache.set(node, cached);
+      turnCache.set(signature, cached);
     }
 
     stats.messageCount += 1;
@@ -211,12 +599,42 @@ function renderStats() {
   badgeNodes.assistantWords.textContent = `${formatCount(currentStats.assistantWords)} words`;
   badgeNodes.messages.textContent = `${formatCount(currentStats.messageCount)} messages`;
   badgeNodes.mode.textContent = currentStats.ready ? currentStats.mode : "loading tokenizer";
+  badgeNodes.debug.textContent = currentStats.debug
+    ? `Debug source: ${currentStats.debug.source} · Turns exported: ${currentStats.debug.turnsExported} · Mapping nodes: ${currentStats.debug.mappingNodes} · Messages array length: ${currentStats.debug.messagesArrayLength} · Current node: ${currentStats.debug.currentNode || "none"} · Fallbacks: ${currentStats.debug.fallbacks?.length ? currentStats.debug.fallbacks.length : "none"}`
+    : "Debug source: loading";
+  badgeNodes.badge.title = currentStats.debug
+    ? [
+        `Debug source: ${currentStats.debug.source}`,
+        `Turns exported: ${currentStats.debug.turnsExported}`,
+        `Mapping nodes: ${currentStats.debug.mappingNodes}`,
+        `Messages array length: ${currentStats.debug.messagesArrayLength}`,
+        `Current node: ${currentStats.debug.currentNode || "none"}`,
+        `Fallbacks: ${currentStats.debug.fallbacks?.length ? currentStats.debug.fallbacks.join(" | ") : "none"}`
+      ].join("\n")
+    : "";
 }
 
 async function updateStats() {
   updateScheduled = false;
-  currentStats = await collectStats();
-  renderStats();
+
+  if (updateInProgress) {
+    pendingUpdate = true;
+    return;
+  }
+
+  updateInProgress = true;
+
+  try {
+    currentStats = await collectStats();
+    renderStats();
+  } finally {
+    updateInProgress = false;
+
+    if (pendingUpdate) {
+      pendingUpdate = false;
+      scheduleUpdate();
+    }
+  }
 }
 
 function scheduleUpdate() {
