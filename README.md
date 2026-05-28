@@ -19,7 +19,7 @@ The extension fetches the current conversation JSON from ChatGPT's `backend-api`
 1. Open `chrome://extensions`
 2. Enable Developer mode
 3. Click `Load unpacked`
-4. Select this folder: `/Users/evigalar/token_counter`
+4. Select this project folder
 
 ## Main files
 
