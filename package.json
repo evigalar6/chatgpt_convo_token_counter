@@ -1,4 +1,11 @@
 {
+  "name": "chatgpt-convo-token-counter",
+  "version": "0.2.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check conversation-pages.js && node --check content.js && node --check popup.js && node --test"
+  },
   "dependencies": {
     "js-tiktoken": "^1.0.21"
   }

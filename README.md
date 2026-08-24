@@ -5,14 +5,16 @@ Chrome extension that adds a compact token dashboard to the top-right corner of 
 ## Current behavior
 
 - Runs on `chatgpt.com` and `chat.openai.com`
-- Counts tokens for the full conversation when ChatGPT's conversation JSON is available
+- Counts tokens for the selected conversation branch, including every paginated page
 - Breaks totals out into overall, user, and assistant token counts
 - Uses the `o200k_base` tokenizer for OpenAI-style counting, which works well for English and Ukrainian
 - Includes a popup toggle for showing or hiding the badge
 
 ## Counting model
 
-The extension fetches the current conversation JSON from ChatGPT's `backend-api` using the active session token, then falls back to page state and finally the visible DOM if the full JSON is unavailable. It counts real user and assistant text turns with `o200k_base` and adds standard chat message overhead (`3` tokens per message plus `3` reply primer tokens). This is much closer to OpenAI-style counting than a character heuristic, but it still cannot see hidden system prompts, tools, attachments, or server-side context that ChatGPT may include.
+The extension fetches the current conversation JSON from ChatGPT's `backend-api` using the active session token, follows the `current_node` parent chain, and loads older pages until none remain. Regenerated or edited alternatives that are not ancestors of the selected branch are excluded because they are stored as sibling history rather than active conversation context. The extension then falls back to page state and finally the visible DOM if the backend is unavailable.
+
+It counts real user and assistant text turns with `o200k_base` and adds standard chat message overhead (`3` tokens per message plus `3` reply primer tokens). The badge's **messages** value is the number of countable user/assistant turns, not the number of raw API objects. This is much closer to OpenAI-style counting than a character heuristic, but it still cannot see hidden system prompts, tools, attachments, compaction, or other server-side context that ChatGPT may include.
 
 ## Load in Chrome
 

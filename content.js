@@ -9,6 +9,7 @@ const HIDDEN_METADATA_KEYS = [
   "is_user_system_message",
   "is_contextual_answers_system_message"
 ];
+const conversationPages = globalThis.__chatgptConversationPages;
 
 let updateScheduled = false;
 let updateInProgress = false;
@@ -48,6 +49,7 @@ function createEmptyDebug() {
     turnsExported: 0,
     mappingNodes: 0,
     messagesArrayLength: 0,
+    paginationPages: 0,
     currentNode: null,
     fallbacks: []
   };
@@ -173,9 +175,22 @@ async function fetchJson(url, options = {}) {
   return response.json();
 }
 
-async function getSessionAccessToken() {
+function getCookieValue(name) {
+  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = document.cookie.match(new RegExp(`(?:^|; )${escapedName}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : "";
+}
+
+async function getAuthContext() {
   const session = await fetchJson(`${window.location.origin}/api/auth/session`);
-  return session?.accessToken || session?.access_token || null;
+  const accessToken = session?.accessToken || session?.access_token || null;
+  const accountId =
+    session?.account?.id ||
+    session?.accountId ||
+    session?.account_id ||
+    getCookieValue("_account") ||
+    "";
+  return { accessToken, accountId };
 }
 
 async function getBackendConversation() {
@@ -184,17 +199,52 @@ async function getBackendConversation() {
     throw new Error("No conversation id in URL");
   }
 
-  const accessToken = await getSessionAccessToken();
+  const { accessToken, accountId } = await getAuthContext();
   if (!accessToken) {
     throw new Error("No session access token");
   }
 
-  return fetchJson(`${window.location.origin}/backend-api/conversation/${conversationId}`, {
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      "OAI-Language": navigator.language || "en-US"
+  const targetPath = `/backend-api/conversation/${conversationId}`;
+  const headers = {
+    Authorization: `Bearer ${accessToken}`,
+    "OAI-Language": navigator.language || "en-US",
+    "x-openai-target-path": targetPath,
+    "x-openai-target-route": "/backend-api/conversation/{conversation_id}"
+  };
+  if (accountId) {
+    headers["chatgpt-account-id"] = accountId;
+  }
+  const deviceId = getCookieValue("oai-did");
+  if (deviceId) {
+    headers["oai-device-id"] = deviceId;
+  }
+
+  const initialConversation = await fetchJson(`${window.location.origin}${targetPath}`, {
+    headers
+  });
+  const pagingTargetPath = `/backend-api/conversations/${conversationId}/messages`;
+  const result = await conversationPages.collectConversationPages({
+    initialConversation,
+    fetchPage: (beforeMessageId) => {
+      const query = new URLSearchParams({
+        before: beforeMessageId,
+        include_has_versions: "true",
+        num_turns: "100"
+      });
+      return fetchJson(`${window.location.origin}${pagingTargetPath}?${query}`, {
+        headers: {
+          ...headers,
+          "x-openai-target-path": pagingTargetPath,
+          "x-openai-target-route": "/backend-api/conversations/{conversation_id}/messages"
+        }
+      });
     }
   });
+
+  return {
+    ...result.conversation,
+    __tokenCounterPaginationPages: result.pagesFetched
+  };
 }
 
 function isPlainObject(value) {
@@ -335,16 +385,6 @@ function getMappingPath(data) {
   return path.reverse();
 }
 
-function sortMappingNodes(mapping) {
-  return Object.entries(mapping || {})
-    .map(([id, node]) => ({ id, ...node }))
-    .sort((a, b) => {
-      const aTime = a?.message?.create_time || 0;
-      const bTime = b?.message?.create_time || 0;
-      return aTime - bTime;
-    });
-}
-
 function addCandidate(candidates, label, entries) {
   const turns = normalizeTurns(entries);
   if (!turns.length) {
@@ -411,15 +451,10 @@ function getPageStateConversations() {
 
 function extractCandidatesFromConversation(data, source) {
   const candidates = [];
-  const mapping = getMappingNodes(data);
 
   addCandidate(candidates, `${source}:messages`, data?.messages);
   addCandidate(candidates, `${source}:linear_conversation`, data?.linear_conversation);
   addCandidate(candidates, `${source}:mapping_path`, getMappingPath(data));
-
-  if (mapping) {
-    addCandidate(candidates, `${source}:mapping_all`, sortMappingNodes(mapping));
-  }
 
   return candidates;
 }
@@ -435,6 +470,7 @@ async function getBackendTurns(debug) {
 
   debug.mappingNodes = Object.keys(conversation?.mapping || {}).length;
   debug.messagesArrayLength = Array.isArray(conversation?.messages) ? conversation.messages.length : 0;
+  debug.paginationPages = conversation?.__tokenCounterPaginationPages || 0;
   debug.currentNode = conversation?.current_node || null;
 
   if (!best) {
@@ -600,14 +636,15 @@ function renderStats() {
   badgeNodes.messages.textContent = `${formatCount(currentStats.messageCount)} messages`;
   badgeNodes.mode.textContent = currentStats.ready ? currentStats.mode : "loading tokenizer";
   badgeNodes.debug.textContent = currentStats.debug
-    ? `Debug source: ${currentStats.debug.source} · Turns exported: ${currentStats.debug.turnsExported} · Mapping nodes: ${currentStats.debug.mappingNodes} · Messages array length: ${currentStats.debug.messagesArrayLength} · Current node: ${currentStats.debug.currentNode || "none"} · Fallbacks: ${currentStats.debug.fallbacks?.length ? currentStats.debug.fallbacks.length : "none"}`
+    ? `Debug source: ${currentStats.debug.source} · Active turns: ${currentStats.debug.turnsExported} · Raw messages: ${currentStats.debug.messagesArrayLength} · Mapping nodes: ${currentStats.debug.mappingNodes} · Pagination pages: ${currentStats.debug.paginationPages} · Fallbacks: ${currentStats.debug.fallbacks?.length ? currentStats.debug.fallbacks.length : "none"}`
     : "Debug source: loading";
   badgeNodes.badge.title = currentStats.debug
     ? [
         `Debug source: ${currentStats.debug.source}`,
-        `Turns exported: ${currentStats.debug.turnsExported}`,
+        `Active-branch turns: ${currentStats.debug.turnsExported}`,
         `Mapping nodes: ${currentStats.debug.mappingNodes}`,
-        `Messages array length: ${currentStats.debug.messagesArrayLength}`,
+        `Raw messages: ${currentStats.debug.messagesArrayLength}`,
+        `Pagination pages: ${currentStats.debug.paginationPages}`,
         `Current node: ${currentStats.debug.currentNode || "none"}`,
         `Fallbacks: ${currentStats.debug.fallbacks?.length ? currentStats.debug.fallbacks.join(" | ") : "none"}`
       ].join("\n")
@@ -623,10 +660,16 @@ async function updateStats() {
   }
 
   updateInProgress = true;
+  const requestedConversationId = getConversationId();
 
   try {
-    currentStats = await collectStats();
-    renderStats();
+    const nextStats = await collectStats();
+    if (requestedConversationId === getConversationId()) {
+      currentStats = nextStats;
+      renderStats();
+    } else {
+      pendingUpdate = true;
+    }
   } finally {
     updateInProgress = false;
 
@@ -697,7 +740,15 @@ async function installObservers() {
   renderStats();
   installMessaging();
 
-  const observer = new MutationObserver(scheduleUpdate);
+  const observer = new MutationObserver((mutations) => {
+    const root = document.getElementById(ROOT_ID);
+    const hasConversationMutation = mutations.some(
+      (mutation) => !root || !root.contains(mutation.target)
+    );
+    if (hasConversationMutation) {
+      scheduleUpdate();
+    }
+  });
   observer.observe(document.documentElement, {
     childList: true,
     subtree: true,
@@ -706,6 +757,17 @@ async function installObservers() {
 
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncTheme);
   window.addEventListener("popstate", scheduleUpdate);
+  if (!window.__tokenCounterHistoryPatched) {
+    window.__tokenCounterHistoryPatched = true;
+    for (const methodName of ["pushState", "replaceState"]) {
+      const original = history[methodName];
+      history[methodName] = function tokenCounterHistoryMethod(...args) {
+        const result = original.apply(this, args);
+        scheduleUpdate();
+        return result;
+      };
+    }
+  }
   window.addEventListener("load", scheduleUpdate);
   document.addEventListener("visibilitychange", scheduleUpdate);
 
