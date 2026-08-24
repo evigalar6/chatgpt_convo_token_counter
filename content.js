@@ -3,6 +3,9 @@ const BADGE_ID = "tc-badge";
 const SETTINGS_KEY = "badgeVisible";
 const TOKENS_PER_MESSAGE = 3;
 const TOKENS_FOR_REPLY_PRIMER = 3;
+const BACKEND_PAGE_TURNS = 1000;
+const BACKEND_FALLBACK_PAGE_TURNS = 100;
+const BACKEND_PAGE_SIZE_REJECTION_STATUSES = new Set([400, 413, 422]);
 const AUTO_REFRESH_INTERVAL_MS = 60_000;
 const MANUAL_REFRESH_INTERVAL_MS = 5_000;
 const MUTATION_DEBOUNCE_MS = 3_000;
@@ -223,25 +226,43 @@ async function getBackendConversation() {
     headers["oai-device-id"] = deviceId;
   }
 
-  const initialConversation = await fetchJson(`${window.location.origin}${targetPath}`, {
-    headers
-  });
+  let pageTurns = BACKEND_PAGE_TURNS;
+  async function fetchConversationBatch(path, batchHeaders, beforeMessageId = null) {
+    const query = new URLSearchParams({
+      include_has_versions: "true",
+      num_turns: String(pageTurns)
+    });
+    if (beforeMessageId) {
+      query.set("before", beforeMessageId);
+    }
+
+    try {
+      return await fetchJson(`${window.location.origin}${path}?${query}`, {
+        headers: batchHeaders
+      });
+    } catch (error) {
+      if (
+        pageTurns !== BACKEND_FALLBACK_PAGE_TURNS &&
+        BACKEND_PAGE_SIZE_REJECTION_STATUSES.has(error?.status)
+      ) {
+        pageTurns = BACKEND_FALLBACK_PAGE_TURNS;
+        return fetchConversationBatch(path, batchHeaders, beforeMessageId);
+      }
+      throw error;
+    }
+  }
+
+  const initialConversation = await fetchConversationBatch(targetPath, headers);
   const pagingTargetPath = `/backend-api/conversations/${conversationId}/messages`;
   const result = await conversationPages.collectConversationPages({
     initialConversation,
     fetchPage: (beforeMessageId) => {
-      const query = new URLSearchParams({
-        before: beforeMessageId,
-        include_has_versions: "true",
-        num_turns: "100"
-      });
-      return fetchJson(`${window.location.origin}${pagingTargetPath}?${query}`, {
-        headers: {
-          ...headers,
-          "x-openai-target-path": pagingTargetPath,
-          "x-openai-target-route": "/backend-api/conversations/{conversation_id}/messages"
-        }
-      });
+      const pagingHeaders = {
+        ...headers,
+        "x-openai-target-path": pagingTargetPath,
+        "x-openai-target-route": "/backend-api/conversations/{conversation_id}/messages"
+      };
+      return fetchConversationBatch(pagingTargetPath, pagingHeaders, beforeMessageId);
     }
   });
 

@@ -31,3 +31,12 @@ test("the counter never uses the virtualized DOM as a conversation fallback", ()
   assert.equal(contentSource.includes('source: "dom"'), false);
   assert.equal(contentSource.includes("data-message-author-role"), false);
 });
+
+test("the initial backend request uses the same large batch as pagination", () => {
+  const contentSource = fs.readFileSync(path.join(root, "content.js"), "utf8");
+  assert.match(contentSource, /const BACKEND_PAGE_TURNS = 1000;/);
+  assert.match(contentSource, /const BACKEND_FALLBACK_PAGE_TURNS = 100;/);
+  assert.match(contentSource, /num_turns: String\(pageTurns\)/);
+  assert.match(contentSource, /BACKEND_PAGE_SIZE_REJECTION_STATUSES\.has\(error\?\.status\)/);
+  assert.match(contentSource, /return fetchConversationBatch\(pagingTargetPath/);
+});
