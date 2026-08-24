@@ -12,9 +12,11 @@ Chrome extension that adds a compact token dashboard to the top-right corner of 
 
 ## Counting model
 
-The extension fetches the current conversation JSON from ChatGPT's `backend-api` using the active session token, follows the `current_node` parent chain, and loads older pages until none remain. Regenerated or edited alternatives that are not ancestors of the selected branch are excluded because they are stored as sibling history rather than active conversation context. The extension then falls back to page state and finally the visible DOM if the backend is unavailable.
+The extension fetches the current conversation JSON from ChatGPT's `backend-api` using the active session token, follows the `current_node` parent chain, and loads older pages until none remain. Regenerated or edited alternatives that are not ancestors of the selected branch are excluded because they are stored as sibling history rather than active conversation context. If the backend is unavailable, the extension can use matching page state as a partial fallback. It never estimates a full-conversation count from the virtualized visible DOM.
 
 It counts real user and assistant text turns with `o200k_base` and adds standard chat message overhead (`3` tokens per message plus `3` reply primer tokens). The badge's **messages** value is the number of countable user/assistant turns, not the number of raw API objects. This is much closer to OpenAI-style counting than a character heuristic, but it still cannot see hidden system prompts, tools, attachments, compaction, or other server-side context that ChatGPT may include.
+
+Automatic backend refreshes are debounced and limited to one per conversation per minute. Complete results are cached, full mappings skip pagination entirely, and HTTP 429 responses trigger a two-minute cooldown. Page-state fallbacks are labeled **partial** and never overwrite a cached complete backend result. If neither backend nor page state is available, the badge reports that the full conversation is unavailable instead of showing a misleading DOM count.
 
 ## Load in Chrome
 

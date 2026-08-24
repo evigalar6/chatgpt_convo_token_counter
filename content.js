@@ -1,23 +1,31 @@
 const ROOT_ID = "tc-root";
 const BADGE_ID = "tc-badge";
 const SETTINGS_KEY = "badgeVisible";
-const MESSAGE_SELECTOR = '[data-message-author-role="user"], [data-message-author-role="assistant"]';
 const TOKENS_PER_MESSAGE = 3;
 const TOKENS_FOR_REPLY_PRIMER = 3;
+const AUTO_REFRESH_INTERVAL_MS = 60_000;
+const MANUAL_REFRESH_INTERVAL_MS = 5_000;
+const MUTATION_DEBOUNCE_MS = 3_000;
+const RATE_LIMIT_BACKOFF_MS = 120_000;
 const HIDDEN_METADATA_KEYS = [
   "is_visually_hidden_from_conversation",
   "is_user_system_message",
   "is_contextual_answers_system_message"
 ];
 const conversationPages = globalThis.__chatgptConversationPages;
+const refreshPolicy = globalThis.__tokenCounterRefreshPolicy;
 
-let updateScheduled = false;
 let updateInProgress = false;
 let pendingUpdate = false;
+let pendingForceUpdate = false;
+let updateTimer = null;
+let rateLimitedUntil = 0;
 let currentStats = createEmptyStats();
 let settings = { badgeVisible: true };
 let badgeNodes;
 const turnCache = new Map();
+const lastBackendAttempt = new Map();
+const completeStatsCache = new Map();
 
 const tokenizerPromise = import(chrome.runtime.getURL("vendor/tokenizer.mjs"))
   .then((module) => module.createTokenizer())
@@ -50,6 +58,9 @@ function createEmptyDebug() {
     mappingNodes: 0,
     messagesArrayLength: 0,
     paginationPages: 0,
+    candidate: null,
+    contentTypes: "none",
+    partial: false,
     currentNode: null,
     fallbacks: []
   };
@@ -143,15 +154,6 @@ function countWords(text) {
   return (text.match(/[\p{L}\p{M}\p{N}]+(?:['’-][\p{L}\p{M}\p{N}]+)*/gu) || []).length;
 }
 
-function getMessageNodes() {
-  return Array.from(document.querySelectorAll(MESSAGE_SELECTOR));
-}
-
-function extractRole(node) {
-  const role = node.getAttribute("data-message-author-role");
-  return role === "user" || role === "assistant" ? role : null;
-}
-
 function getConversationId() {
   const match = window.location.pathname.match(/\/(?:c|chat)\/([^/?#]+)/);
   return match ? decodeURIComponent(match[1]) : null;
@@ -169,7 +171,9 @@ async function fetchJson(url, options = {}) {
   });
 
   if (!response.ok) {
-    throw new Error(`${response.status} ${response.statusText}`);
+    const error = new Error(`${response.status} ${response.statusText}`);
+    error.status = response.status;
+    throw error;
   }
 
   return response.json();
@@ -334,8 +338,21 @@ function toTurn(entry) {
     id: message?.id || node?.id || null,
     role,
     text,
+    contentType: String(message?.content?.content_type || "unknown"),
     createTime: message?.create_time || message?.createTime || null
   };
+}
+
+function summarizeContentTypes(turns) {
+  const counts = new Map();
+  for (const turn of turns) {
+    const key = turn.contentType || "unknown";
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return Array.from(counts.entries())
+    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+    .map(([type, count]) => `${type}=${count}`)
+    .join(", ");
 }
 
 function normalizeTurns(entries) {
@@ -484,7 +501,8 @@ async function getBackendTurns(debug) {
       ...debug,
       source: "backend-api",
       turnsExported: best.turns.length,
-      candidate: best.label
+      candidate: best.label,
+      contentTypes: summarizeContentTypes(best.turns)
     }
   };
 }
@@ -513,27 +531,9 @@ function getPageStateTurns(debug) {
       mappingNodes: Object.keys(conversation?.mapping || {}).length,
       messagesArrayLength: Array.isArray(conversation?.messages) ? conversation.messages.length : 0,
       currentNode: conversation?.current_node || null,
-      candidate: best.label
-    }
-  };
-}
-
-function getDomTurns(debug) {
-  const turns = getMessageNodes()
-    .map((node) => {
-      const role = extractRole(node);
-      const text = normalizeText(node.innerText || "");
-      return role && text ? { role, text } : null;
-    })
-    .filter(Boolean);
-
-  return {
-    source: "dom",
-    turns,
-    debug: {
-      ...debug,
-      source: "dom",
-      turnsExported: turns.length
+      candidate: best.label,
+      contentTypes: summarizeContentTypes(best.turns),
+      partial: true
     }
   };
 }
@@ -553,7 +553,17 @@ async function collectConversationTurns() {
     debug.fallbacks.push(`page-state: ${error.message}`);
   }
 
-  return getDomTurns(debug);
+  return {
+    source: "unavailable",
+    turns: [],
+    debug: {
+      ...debug,
+      source: "unavailable",
+      turnsExported: 0,
+      contentTypes: "none",
+      partial: true
+    }
+  };
 }
 
 async function collectStats() {
@@ -567,7 +577,7 @@ async function collectStats() {
   const conversation = await collectConversationTurns();
 
   const stats = {
-    ready: true,
+    ready: conversation.source !== "unavailable",
     totalTokens: 0,
     userTokens: 0,
     assistantTokens: 0,
@@ -575,7 +585,12 @@ async function collectStats() {
     userWords: 0,
     assistantWords: 0,
     messageCount: 0,
-    mode: `${conversation.source} · o200k_base`,
+    mode:
+      conversation.source === "backend-api"
+        ? "backend-api · o200k_base"
+        : conversation.source === "unavailable"
+          ? "full conversation unavailable · retrying"
+        : `${conversation.source} partial · o200k_base`,
     source: conversation.source,
     debug: conversation.debug,
     lastUpdated: Date.now()
@@ -634,9 +649,9 @@ function renderStats() {
   badgeNodes.userWords.textContent = `${formatCount(currentStats.userWords)} words`;
   badgeNodes.assistantWords.textContent = `${formatCount(currentStats.assistantWords)} words`;
   badgeNodes.messages.textContent = `${formatCount(currentStats.messageCount)} messages`;
-  badgeNodes.mode.textContent = currentStats.ready ? currentStats.mode : "loading tokenizer";
+  badgeNodes.mode.textContent = currentStats.mode || "loading tokenizer";
   badgeNodes.debug.textContent = currentStats.debug
-    ? `Debug source: ${currentStats.debug.source} · Active turns: ${currentStats.debug.turnsExported} · Raw messages: ${currentStats.debug.messagesArrayLength} · Mapping nodes: ${currentStats.debug.mappingNodes} · Pagination pages: ${currentStats.debug.paginationPages} · Fallbacks: ${currentStats.debug.fallbacks?.length ? currentStats.debug.fallbacks.length : "none"}`
+    ? `Debug source: ${currentStats.debug.source} · Active turns: ${currentStats.debug.turnsExported} · Raw messages: ${currentStats.debug.messagesArrayLength} · Pages: ${currentStats.debug.paginationPages} · ${currentStats.debug.partial ? "PARTIAL" : "complete"} · Fallbacks: ${currentStats.debug.fallbacks?.length ? currentStats.debug.fallbacks.length : "none"}`
     : "Debug source: loading";
   badgeNodes.badge.title = currentStats.debug
     ? [
@@ -645,28 +660,95 @@ function renderStats() {
         `Mapping nodes: ${currentStats.debug.mappingNodes}`,
         `Raw messages: ${currentStats.debug.messagesArrayLength}`,
         `Pagination pages: ${currentStats.debug.paginationPages}`,
+        `Candidate: ${currentStats.debug.candidate || "none"}`,
+        `Content types: ${currentStats.debug.contentTypes || "none"}`,
+        `Completeness: ${currentStats.debug.partial ? "partial" : "complete"}`,
         `Current node: ${currentStats.debug.currentNode || "none"}`,
         `Fallbacks: ${currentStats.debug.fallbacks?.length ? currentStats.debug.fallbacks.join(" | ") : "none"}`
       ].join("\n")
     : "";
 }
 
-async function updateStats() {
-  updateScheduled = false;
-
+async function updateStats({ force = false } = {}) {
   if (updateInProgress) {
     pendingUpdate = true;
-    return;
+    pendingForceUpdate ||= force;
+    return currentStats;
+  }
+
+  const requestedConversationId = getConversationId();
+  if (!requestedConversationId) {
+    return currentStats;
+  }
+
+  const now = Date.now();
+  const lastAttempt = lastBackendAttempt.get(requestedConversationId) || 0;
+  const nextAllowedAt = refreshPolicy.getNextAllowedAt({
+    lastAttempt,
+    rateLimitedUntil,
+    force,
+    autoIntervalMs: AUTO_REFRESH_INTERVAL_MS,
+    manualIntervalMs: MANUAL_REFRESH_INTERVAL_MS
+  });
+  if (now < nextAllowedAt) {
+    const cached = completeStatsCache.get(requestedConversationId);
+    if (cached) {
+      currentStats = {
+        ...cached,
+        source: "backend-cache",
+        mode:
+          now < rateLimitedUntil
+            ? "cached backend · rate-limit cooldown"
+            : "cached backend · waiting to refresh",
+        debug: {
+          ...cached.debug,
+          source: "backend-cache"
+        }
+      };
+      renderStats();
+    }
+    scheduleUpdate({ force, delay: nextAllowedAt - now });
+    return currentStats;
   }
 
   updateInProgress = true;
-  const requestedConversationId = getConversationId();
+  lastBackendAttempt.set(requestedConversationId, now);
 
   try {
     const nextStats = await collectStats();
     if (requestedConversationId === getConversationId()) {
-      currentStats = nextStats;
+      const backendFailed = refreshPolicy.hasBackendFailure(nextStats.debug);
+      const rateLimited = refreshPolicy.hasRateLimitFailure(nextStats.debug);
+      if (rateLimited) {
+        rateLimitedUntil = Date.now() + RATE_LIMIT_BACKOFF_MS;
+      }
+
+      const cached = completeStatsCache.get(requestedConversationId);
+      if (nextStats.source === "backend-api") {
+        completeStatsCache.set(requestedConversationId, nextStats);
+        currentStats = nextStats;
+      } else if (backendFailed && cached) {
+        currentStats = {
+          ...cached,
+          source: "backend-cache",
+          mode: rateLimited
+            ? "cached backend · rate-limit cooldown"
+            : "cached backend · backend retry pending",
+          debug: {
+            ...cached.debug,
+            source: "backend-cache",
+            fallbacks: nextStats.debug.fallbacks
+          }
+        };
+      } else {
+        currentStats = nextStats;
+      }
       renderStats();
+      if (rateLimited) {
+        scheduleUpdate({ delay: RATE_LIMIT_BACKOFF_MS });
+      } else if (backendFailed) {
+        scheduleUpdate({ delay: AUTO_REFRESH_INTERVAL_MS });
+      }
     } else {
       pendingUpdate = true;
     }
@@ -675,20 +757,39 @@ async function updateStats() {
 
     if (pendingUpdate) {
       pendingUpdate = false;
-      scheduleUpdate();
+      const forcePending = pendingForceUpdate;
+      pendingForceUpdate = false;
+      scheduleUpdate({ force: forcePending });
     }
   }
+
+  return currentStats;
 }
 
-function scheduleUpdate() {
-  if (updateScheduled) {
-    return;
+function scheduleUpdate({ force = false, delay = MUTATION_DEBOUNCE_MS } = {}) {
+  pendingForceUpdate ||= force;
+  if (updateTimer) {
+    if (!force) {
+      return;
+    }
+    window.clearTimeout(updateTimer);
+    updateTimer = null;
   }
 
-  updateScheduled = true;
-  window.requestAnimationFrame(() => {
-    void updateStats();
-  });
+  const safeDelay = Math.max(0, Math.min(delay, 2_147_483_647));
+  updateTimer = window.setTimeout(() => {
+    updateTimer = null;
+    const forceUpdate = pendingForceUpdate;
+    pendingForceUpdate = false;
+    void updateStats({ force: forceUpdate });
+  }, safeDelay);
+}
+
+function scheduleNavigationUpdate() {
+  if (!getConversationId()) {
+    return;
+  }
+  scheduleUpdate({ force: true, delay: 0 });
 }
 
 function readSettings() {
@@ -715,7 +816,7 @@ function installMessaging() {
     }
 
     if (message?.type === "refreshStats") {
-      void updateStats().then(() => {
+      void updateStats({ force: true }).then(() => {
         sendResponse({ ...currentStats, badgeVisible: settings.badgeVisible });
       });
       return true;
@@ -756,14 +857,14 @@ async function installObservers() {
   });
 
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncTheme);
-  window.addEventListener("popstate", scheduleUpdate);
+  window.addEventListener("popstate", scheduleNavigationUpdate);
   if (!window.__tokenCounterHistoryPatched) {
     window.__tokenCounterHistoryPatched = true;
     for (const methodName of ["pushState", "replaceState"]) {
       const original = history[methodName];
       history[methodName] = function tokenCounterHistoryMethod(...args) {
         const result = original.apply(this, args);
-        scheduleUpdate();
+        scheduleNavigationUpdate();
         return result;
       };
     }
@@ -771,7 +872,7 @@ async function installObservers() {
   window.addEventListener("load", scheduleUpdate);
   document.addEventListener("visibilitychange", scheduleUpdate);
 
-  scheduleUpdate();
+  scheduleUpdate({ force: true, delay: 0 });
 }
 
 void installObservers();

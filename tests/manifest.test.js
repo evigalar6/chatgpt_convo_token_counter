@@ -17,10 +17,17 @@ test("manifest and package versions match", () => {
 test("all content script files exist in load order", () => {
   assert.deepEqual(manifest.content_scripts[0].js, [
     "conversation-pages.js",
+    "refresh-policy.js",
     "content.js"
   ]);
 
   for (const file of manifest.content_scripts[0].js) {
     assert.equal(fs.existsSync(path.join(root, file)), true, `Missing ${file}`);
   }
+});
+
+test("the counter never uses the virtualized DOM as a conversation fallback", () => {
+  const contentSource = fs.readFileSync(path.join(root, "content.js"), "utf8");
+  assert.equal(contentSource.includes('source: "dom"'), false);
+  assert.equal(contentSource.includes("data-message-author-role"), false);
 });

@@ -30,6 +30,29 @@
       .filter(Boolean);
   }
 
+  function hasCompleteActiveMapping(conversation) {
+    const mapping = conversation?.mapping;
+    let nodeId = conversation?.current_node;
+    if (!mapping || typeof mapping !== "object" || !nodeId || !mapping[nodeId]) {
+      return false;
+    }
+
+    const seen = new Set();
+    while (nodeId && mapping[nodeId] && !seen.has(nodeId)) {
+      seen.add(nodeId);
+      const parentId = mapping[nodeId].parent;
+      if (!parentId) {
+        return true;
+      }
+      if (!mapping[parentId]) {
+        return false;
+      }
+      nodeId = parentId;
+    }
+
+    return false;
+  }
+
   function getInitialMessages(conversation) {
     const candidates = [
       conversation?.messages,
@@ -109,6 +132,17 @@
   }
 
   async function collectConversationPages({ initialConversation, fetchPage, maxPages = 2000 }) {
+    const activeMappingMessages = getActiveMappingMessages(initialConversation);
+    if (activeMappingMessages.length && hasCompleteActiveMapping(initialConversation)) {
+      return {
+        conversation: {
+          ...initialConversation,
+          messages: mergeMessages([activeMappingMessages])
+        },
+        pagesFetched: 0
+      };
+    }
+
     const initialMessages = getInitialMessages(initialConversation);
     const messageArrays = [initialMessages];
     const knownIds = new Set(initialMessages.map(getMessageId).filter(Boolean));
@@ -169,6 +203,7 @@
   const api = {
     collectConversationPages,
     getActiveMappingMessages,
+    hasCompleteActiveMapping,
     getInitialMessages,
     getOldestMessageId,
     mergeMessages

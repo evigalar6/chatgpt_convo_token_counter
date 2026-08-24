@@ -59,3 +59,37 @@ test("loads older pages and deduplicates overlapping boundaries", async () => {
     "m4"
   ]);
 });
+
+test("does not paginate when the active mapping chain is already complete", async () => {
+  let fetchCount = 0;
+  const result = await pages.collectConversationPages({
+    initialConversation: {
+      current_node: "answer",
+      mapping: {
+        root: { id: "root", parent: null, message: null },
+        prompt: { id: "prompt", parent: "root", message: message("prompt", 1) },
+        answer: {
+          id: "answer",
+          parent: "prompt",
+          message: message("answer", 2, "assistant")
+        },
+        discarded: {
+          id: "discarded",
+          parent: "prompt",
+          message: message("discarded", 3, "assistant")
+        }
+      }
+    },
+    fetchPage: async () => {
+      fetchCount += 1;
+      return { messages: [] };
+    }
+  });
+
+  assert.equal(fetchCount, 0);
+  assert.equal(result.pagesFetched, 0);
+  assert.deepEqual(result.conversation.messages.map(({ id }) => id), [
+    "prompt",
+    "answer"
+  ]);
+});
