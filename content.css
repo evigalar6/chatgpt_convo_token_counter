@@ -134,7 +134,8 @@
 
 .tc-footer-mode {
   text-align: right;
-  white-space: nowrap;
+  max-width: 180px;
+  overflow-wrap: anywhere;
 }
 
 .tc-debug {

@@ -1,8 +1,6 @@
 const ROOT_ID = "tc-root";
 const BADGE_ID = "tc-badge";
 const SETTINGS_KEY = "badgeVisible";
-const TOKENS_PER_MESSAGE = 3;
-const TOKENS_FOR_REPLY_PRIMER = 3;
 const BACKEND_PAGE_TURNS = 1000;
 const BACKEND_FALLBACK_PAGE_TURNS = 100;
 const BACKEND_PAGE_SIZE_REJECTION_STATUSES = new Set([400, 413, 422]);
@@ -17,25 +15,26 @@ const HIDDEN_METADATA_KEYS = [
 ];
 const conversationPages = globalThis.__chatgptConversationPages;
 const refreshPolicy = globalThis.__tokenCounterRefreshPolicy;
+const tokenCounting = globalThis.__tokenCounterCounting;
 
-let updateInProgress = false;
-let pendingUpdate = false;
-let pendingForceUpdate = false;
-let updateTimer = null;
-let rateLimitedUntil = 0;
 let currentStats = createEmptyStats();
 let settings = { badgeVisible: true };
 let badgeNodes;
 const turnCache = new Map();
-const lastBackendAttempt = new Map();
-const completeStatsCache = new Map();
-
-const tokenizerPromise = import(chrome.runtime.getURL("vendor/tokenizer.mjs"))
-  .then((module) => module.createTokenizer())
-  .catch((error) => {
-    console.error("ChatGPT Token Counter tokenizer failed to load", error);
-    return null;
-  });
+const refreshController = globalThis.__tokenCounterRefreshController.createRefreshController({
+  getConversationId,
+  loadStats: collectStats,
+  createEmptyStats,
+  policy: refreshPolicy,
+  autoIntervalMs: AUTO_REFRESH_INTERVAL_MS,
+  manualIntervalMs: MANUAL_REFRESH_INTERVAL_MS,
+  backoffMs: RATE_LIMIT_BACKOFF_MS,
+  debounceMs: MUTATION_DEBOUNCE_MS,
+  onStats(stats) {
+    currentStats = stats;
+    renderStats();
+  }
+});
 
 function createEmptyStats() {
   return {
@@ -153,10 +152,6 @@ function normalizeText(text) {
   return text.replace(/\u00a0/g, " ").replace(/\n{3,}/g, "\n\n").trim();
 }
 
-function countWords(text) {
-  return (text.match(/[\p{L}\p{M}\p{N}]+(?:['’-][\p{L}\p{M}\p{N}]+)*/gu) || []).length;
-}
-
 function getConversationId() {
   const match = window.location.pathname.match(/\/(?:c|chat)\/([^/?#]+)/);
   return match ? decodeURIComponent(match[1]) : null;
@@ -188,8 +183,8 @@ function getCookieValue(name) {
   return match ? decodeURIComponent(match[1]) : "";
 }
 
-async function getAuthContext() {
-  const session = await fetchJson(`${window.location.origin}/api/auth/session`);
+async function getAuthContext(signal) {
+  const session = await fetchJson(`${window.location.origin}/api/auth/session`, { signal });
   const accessToken = session?.accessToken || session?.access_token || null;
   const accountId =
     session?.account?.id ||
@@ -200,13 +195,13 @@ async function getAuthContext() {
   return { accessToken, accountId };
 }
 
-async function getBackendConversation() {
-  const conversationId = getConversationId();
+async function getBackendConversation(conversationId, { signal, onProgress }) {
   if (!conversationId) {
     throw new Error("No conversation id in URL");
   }
 
-  const { accessToken, accountId } = await getAuthContext();
+  onProgress("loading session");
+  const { accessToken, accountId } = await getAuthContext(signal);
   if (!accessToken) {
     throw new Error("No session access token");
   }
@@ -238,7 +233,8 @@ async function getBackendConversation() {
 
     try {
       return await fetchJson(`${window.location.origin}${path}?${query}`, {
-        headers: batchHeaders
+        headers: batchHeaders,
+        signal
       });
     } catch (error) {
       if (
@@ -252,11 +248,15 @@ async function getBackendConversation() {
     }
   }
 
+  onProgress("loading conversation");
   const initialConversation = await fetchConversationBatch(targetPath, headers);
   const pagingTargetPath = `/backend-api/conversations/${conversationId}/messages`;
+  let pageNumber = 0;
   const result = await conversationPages.collectConversationPages({
     initialConversation,
     fetchPage: (beforeMessageId) => {
+      pageNumber += 1;
+      onProgress(`loading older messages · page ${pageNumber}`);
       const pagingHeaders = {
         ...headers,
         "x-openai-target-path": pagingTargetPath,
@@ -501,8 +501,8 @@ function chooseBestCandidate(candidates) {
   return candidates.sort((a, b) => b.score - a.score)[0] || null;
 }
 
-async function getBackendTurns(debug) {
-  const conversation = await getBackendConversation();
+async function getBackendTurns(debug, conversationId, options) {
+  const conversation = await getBackendConversation(conversationId, options);
   const candidates = extractCandidatesFromConversation(conversation, "backend-api");
   const best = chooseBestCandidate(candidates);
 
@@ -528,9 +528,11 @@ async function getBackendTurns(debug) {
   };
 }
 
-function getPageStateTurns(debug) {
+function getPageStateTurns(debug, conversationId) {
   const candidates = [];
-  const conversations = getPageStateConversations();
+  const conversations = getPageStateConversations().filter((conversation) =>
+    (conversation.conversation_id || conversation.id) === conversationId
+  );
 
   for (const conversation of conversations) {
     candidates.push(...extractCandidatesFromConversation(conversation, "page-state"));
@@ -559,17 +561,18 @@ function getPageStateTurns(debug) {
   };
 }
 
-async function collectConversationTurns() {
+async function collectConversationTurns(conversationId, options) {
   const debug = createEmptyDebug();
 
   try {
-    return await getBackendTurns(debug);
+    return await getBackendTurns(debug, conversationId, options);
   } catch (error) {
+    if (options.signal.aborted) throw error;
     debug.fallbacks.push(`backend-api: ${error.message}`);
   }
 
   try {
-    return getPageStateTurns(debug);
+    return getPageStateTurns(debug, conversationId);
   } catch (error) {
     debug.fallbacks.push(`page-state: ${error.message}`);
   }
@@ -587,15 +590,39 @@ async function collectConversationTurns() {
   };
 }
 
-async function collectStats() {
-  const tokenizer = await tokenizerPromise;
-  if (!tokenizer) {
-    return {
-      ...createEmptyStats(),
-      mode: "tokenizer unavailable"
+function countTextsInBackground(texts, signal) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (error, counts) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      if (error) reject(error);
+      else resolve(counts);
     };
-  }
-  const conversation = await collectConversationTurns();
+    const onAbort = () => finish(signal.reason || new Error("Counting cancelled"));
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      chrome.runtime.sendMessage({ type: "tokenizeTexts", texts }, (response) => {
+        const error = chrome.runtime.lastError;
+        if (error || response?.error || !response) {
+          finish(new Error(`Tokenizer unavailable: ${error?.message || response?.error || "no response"}. Reload the extension and ChatGPT tab.`));
+        } else {
+          finish(null, response.counts);
+        }
+      });
+    } catch (error) {
+      finish(error);
+    }
+  });
+}
+
+async function collectStats(conversationId, options) {
+  const conversation = await collectConversationTurns(conversationId, options);
 
   const stats = {
     ready: conversation.source !== "unavailable",
@@ -611,47 +638,19 @@ async function collectStats() {
         ? "backend-api · o200k_base"
         : conversation.source === "unavailable"
           ? "full conversation unavailable · retrying"
-        : `${conversation.source} partial · o200k_base`,
+          : `${conversation.source} partial · o200k_base`,
     source: conversation.source,
     debug: conversation.debug,
     lastUpdated: Date.now()
   };
 
-  for (const turn of conversation.turns) {
-    const { role, text } = turn;
-    const signature = `${role}\n${text}`;
-    let cached = turnCache.get(signature);
-
-    if (!cached) {
-      const contentTokens = text ? tokenizer.countTokens(text) : 0;
-      const wordCount = countWords(text);
-      cached = {
-        signature,
-        role,
-        totalTokens: contentTokens + TOKENS_PER_MESSAGE,
-        wordCount
-      };
-      turnCache.set(signature, cached);
-    }
-
-    stats.messageCount += 1;
-    stats.totalTokens += cached.totalTokens;
-    stats.totalWords += cached.wordCount;
-
-    if (role === "user") {
-      stats.userTokens += cached.totalTokens;
-      stats.userWords += cached.wordCount;
-    } else {
-      stats.assistantTokens += cached.totalTokens;
-      stats.assistantWords += cached.wordCount;
-    }
-  }
-
-  if (stats.messageCount > 0) {
-    stats.totalTokens += TOKENS_FOR_REPLY_PRIMER;
-  }
-
-  return stats;
+  const counts = await tokenCounting.countConversation(conversation.turns, {
+    countTexts: countTextsInBackground,
+    cache: turnCache,
+    signal: options.signal,
+    onProgress: (done, total) => options.onProgress(`counting messages · ${done}/${total}`)
+  });
+  return { ...stats, ...counts, lastUpdated: Date.now() };
 }
 
 function formatCount(value) {
@@ -671,8 +670,9 @@ function renderStats() {
   badgeNodes.assistantWords.textContent = `${formatCount(currentStats.assistantWords)} words`;
   badgeNodes.messages.textContent = `${formatCount(currentStats.messageCount)} messages`;
   badgeNodes.mode.textContent = currentStats.mode || "loading tokenizer";
+  const lastError = currentStats.debug?.fallbacks?.[0];
   badgeNodes.debug.textContent = currentStats.debug
-    ? `Debug source: ${currentStats.debug.source} · Active turns: ${currentStats.debug.turnsExported} · Raw messages: ${currentStats.debug.messagesArrayLength} · Pages: ${currentStats.debug.paginationPages} · ${currentStats.debug.partial ? "PARTIAL" : "complete"} · Fallbacks: ${currentStats.debug.fallbacks?.length ? currentStats.debug.fallbacks.length : "none"}`
+    ? `Debug source: ${currentStats.debug.source} · Active turns: ${currentStats.debug.turnsExported} · Raw messages: ${currentStats.debug.messagesArrayLength} · Pages: ${currentStats.debug.paginationPages} · ${!currentStats.ready ? "not ready" : currentStats.debug.partial ? "PARTIAL" : "complete"}${lastError ? ` · ${lastError}` : ""}`
     : "Debug source: loading";
   badgeNodes.badge.title = currentStats.debug
     ? [
@@ -690,127 +690,16 @@ function renderStats() {
     : "";
 }
 
-async function updateStats({ force = false } = {}) {
-  if (updateInProgress) {
-    pendingUpdate = true;
-    pendingForceUpdate ||= force;
-    return currentStats;
-  }
-
-  const requestedConversationId = getConversationId();
-  if (!requestedConversationId) {
-    return currentStats;
-  }
-
-  const now = Date.now();
-  const lastAttempt = lastBackendAttempt.get(requestedConversationId) || 0;
-  const nextAllowedAt = refreshPolicy.getNextAllowedAt({
-    lastAttempt,
-    rateLimitedUntil,
-    force,
-    autoIntervalMs: AUTO_REFRESH_INTERVAL_MS,
-    manualIntervalMs: MANUAL_REFRESH_INTERVAL_MS
-  });
-  if (now < nextAllowedAt) {
-    const cached = completeStatsCache.get(requestedConversationId);
-    if (cached) {
-      currentStats = {
-        ...cached,
-        source: "backend-cache",
-        mode:
-          now < rateLimitedUntil
-            ? "cached backend · rate-limit cooldown"
-            : "cached backend · waiting to refresh",
-        debug: {
-          ...cached.debug,
-          source: "backend-cache"
-        }
-      };
-      renderStats();
-    }
-    scheduleUpdate({ force, delay: nextAllowedAt - now });
-    return currentStats;
-  }
-
-  updateInProgress = true;
-  lastBackendAttempt.set(requestedConversationId, now);
-
-  try {
-    const nextStats = await collectStats();
-    if (requestedConversationId === getConversationId()) {
-      const backendFailed = refreshPolicy.hasBackendFailure(nextStats.debug);
-      const rateLimited = refreshPolicy.hasRateLimitFailure(nextStats.debug);
-      if (rateLimited) {
-        rateLimitedUntil = Date.now() + RATE_LIMIT_BACKOFF_MS;
-      }
-
-      const cached = completeStatsCache.get(requestedConversationId);
-      if (nextStats.source === "backend-api") {
-        completeStatsCache.set(requestedConversationId, nextStats);
-        currentStats = nextStats;
-      } else if (backendFailed && cached) {
-        currentStats = {
-          ...cached,
-          source: "backend-cache",
-          mode: rateLimited
-            ? "cached backend · rate-limit cooldown"
-            : "cached backend · backend retry pending",
-          debug: {
-            ...cached.debug,
-            source: "backend-cache",
-            fallbacks: nextStats.debug.fallbacks
-          }
-        };
-      } else {
-        currentStats = nextStats;
-      }
-      renderStats();
-      if (rateLimited) {
-        scheduleUpdate({ delay: RATE_LIMIT_BACKOFF_MS });
-      } else if (backendFailed) {
-        scheduleUpdate({ delay: AUTO_REFRESH_INTERVAL_MS });
-      }
-    } else {
-      pendingUpdate = true;
-    }
-  } finally {
-    updateInProgress = false;
-
-    if (pendingUpdate) {
-      pendingUpdate = false;
-      const forcePending = pendingForceUpdate;
-      pendingForceUpdate = false;
-      scheduleUpdate({ force: forcePending });
-    }
-  }
-
-  return currentStats;
+function updateStats(options) {
+  return refreshController.refresh(options);
 }
 
-function scheduleUpdate({ force = false, delay = MUTATION_DEBOUNCE_MS } = {}) {
-  pendingForceUpdate ||= force;
-  if (updateTimer) {
-    if (!force) {
-      return;
-    }
-    window.clearTimeout(updateTimer);
-    updateTimer = null;
-  }
-
-  const safeDelay = Math.max(0, Math.min(delay, 2_147_483_647));
-  updateTimer = window.setTimeout(() => {
-    updateTimer = null;
-    const forceUpdate = pendingForceUpdate;
-    pendingForceUpdate = false;
-    void updateStats({ force: forceUpdate });
-  }, safeDelay);
+function scheduleUpdate(options) {
+  refreshController.schedule(options);
 }
 
 function scheduleNavigationUpdate() {
-  if (!getConversationId()) {
-    return;
-  }
-  scheduleUpdate({ force: true, delay: 0 });
+  refreshController.checkNavigation();
 }
 
 function readSettings() {
@@ -825,6 +714,7 @@ function readSettings() {
 function installMessaging() {
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === "getStats") {
+      scheduleNavigationUpdate();
       sendResponse({ ...currentStats, badgeVisible: settings.badgeVisible });
       return false;
     }
@@ -879,19 +769,13 @@ async function installObservers() {
 
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncTheme);
   window.addEventListener("popstate", scheduleNavigationUpdate);
-  if (!window.__tokenCounterHistoryPatched) {
-    window.__tokenCounterHistoryPatched = true;
-    for (const methodName of ["pushState", "replaceState"]) {
-      const original = history[methodName];
-      history[methodName] = function tokenCounterHistoryMethod(...args) {
-        const result = original.apply(this, args);
-        scheduleNavigationUpdate();
-        return result;
-      };
-    }
-  }
-  window.addEventListener("load", scheduleUpdate);
-  document.addEventListener("visibilitychange", scheduleUpdate);
+  // ChatGPT's history calls run in another JavaScript world. Check the URL as
+  // well as DOM mutations so SPA navigation never depends on patching history.
+  window.setInterval(scheduleNavigationUpdate, 1_000);
+  window.addEventListener("load", () => scheduleUpdate());
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) scheduleUpdate();
+  });
 
   scheduleUpdate({ force: true, delay: 0 });
 }

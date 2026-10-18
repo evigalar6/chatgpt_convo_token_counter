@@ -18,12 +18,16 @@ test("all content script files exist in load order", () => {
   assert.deepEqual(manifest.content_scripts[0].js, [
     "conversation-pages.js",
     "refresh-policy.js",
+    "refresh-controller.js",
+    "token-counting.js",
     "content.js"
   ]);
 
   for (const file of manifest.content_scripts[0].js) {
     assert.equal(fs.existsSync(path.join(root, file)), true, `Missing ${file}`);
   }
+  assert.equal(manifest.background.type, "module");
+  assert.equal(fs.existsSync(path.join(root, manifest.background.service_worker)), true);
 });
 
 test("the counter never uses the virtualized DOM as a conversation fallback", () => {

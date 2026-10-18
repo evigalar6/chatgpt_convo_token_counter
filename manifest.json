@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ChatGPT Token Counter",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Shows OpenAI-style token counts for the current ChatGPT conversation.",
   "permissions": [
     "storage",
@@ -17,6 +17,10 @@
     "https://chatgpt.com/*",
     "https://chat.openai.com/*"
   ],
+  "background": {
+    "service_worker": "background.mjs",
+    "type": "module"
+  },
   "action": {
     "default_icon": {
       "16": "icons/icon16.png",
@@ -34,23 +38,14 @@
       "js": [
         "conversation-pages.js",
         "refresh-policy.js",
+        "refresh-controller.js",
+        "token-counting.js",
         "content.js"
       ],
       "css": [
         "content.css"
       ],
       "run_at": "document_idle"
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "vendor/*.mjs"
-      ],
-      "matches": [
-        "https://chatgpt.com/*",
-        "https://chat.openai.com/*"
-      ]
     }
   ]
 }
