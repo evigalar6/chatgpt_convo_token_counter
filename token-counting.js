@@ -14,33 +14,34 @@
     batchSize = 32,
     batchCharacters = 100_000
   }) {
-    const unique = new Map();
-    for (const { role, text } of turns) {
-      const signature = `${role}\n${text}`;
-      if (!cache.has(signature)) unique.set(signature, { role, text, signature });
+    if (!Number.isInteger(batchSize) || batchSize < 1) throw new RangeError("Invalid batch size");
+    const active = new Set(turns.map(({ text }) => text));
+    // Encoding depends on text alone. Attribute each occurrence to its role below.
+    for (const key of cache.keys()) {
+      if (!active.has(key)) cache.delete(key);
     }
-    const missing = Array.from(unique.values());
+    const missing = [...active].filter((text) => !cache.has(text));
     let offset = 0;
     while (offset < missing.length) {
       if (signal?.aborted) throw signal.reason || new Error("Counting cancelled");
       const batch = [];
       let characters = 0;
       while (offset + batch.length < missing.length && batch.length < batchSize) {
-        const turn = missing[offset + batch.length];
-        if (batch.length && characters + turn.text.length > batchCharacters) break;
-        batch.push(turn);
-        characters += turn.text.length;
+        const text = missing[offset + batch.length];
+        if (batch.length && characters + text.length > batchCharacters) break;
+        batch.push(text);
+        characters += text.length;
       }
       onProgress(offset, missing.length);
-      const counts = await countTexts(batch.map(({ text }) => text), signal);
+      const counts = await countTexts(batch, signal);
       if (signal?.aborted) throw signal.reason || new Error("Counting cancelled");
       if (!Array.isArray(counts) || counts.length !== batch.length || counts.some((value) => !Number.isSafeInteger(value) || value < 0)) {
         throw new Error("Tokenizer returned invalid token counts");
       }
-      batch.forEach((turn, index) => {
-        cache.set(turn.signature, {
+      batch.forEach((text, index) => {
+        cache.set(text, {
           totalTokens: counts[index] + TOKENS_PER_MESSAGE,
-          wordCount: countWords(turn.text)
+          wordCount: countWords(text)
         });
       });
       offset += batch.length;
@@ -52,7 +53,7 @@
       totalWords: 0, userWords: 0, assistantWords: 0, messageCount: turns.length
     };
     for (const { role, text } of turns) {
-      const counted = cache.get(`${role}\n${text}`);
+      const counted = cache.get(text);
       stats.totalTokens += counted.totalTokens;
       stats.totalWords += counted.wordCount;
       stats[`${role}Tokens`] += counted.totalTokens;

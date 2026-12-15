@@ -1,191 +1,35 @@
-:root {
-  color-scheme: light dark;
-  --bg: #f4efe4;
-  --panel: rgba(255, 255, 255, 0.7);
-  --panel-strong: rgba(255, 255, 255, 0.86);
-  --text: #172033;
-  --muted: rgba(23, 32, 51, 0.66);
-  --line: rgba(23, 32, 51, 0.08);
-  --accent-a: #f59e0b;
-  --accent-b: #0ea5e9;
-  --shadow: 0 18px 40px rgba(23, 32, 51, 0.14);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #111827;
-    --panel: rgba(15, 23, 42, 0.56);
-    --panel-strong: rgba(15, 23, 42, 0.78);
-    --text: #f8fafc;
-    --muted: rgba(248, 250, 252, 0.7);
-    --line: rgba(255, 255, 255, 0.08);
-    --shadow: 0 18px 40px rgba(2, 6, 23, 0.38);
-  }
-}
-
-* {
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-  min-width: 340px;
-  background:
-    radial-gradient(circle at top right, rgba(245, 158, 11, 0.24), transparent 36%),
-    radial-gradient(circle at left center, rgba(14, 165, 233, 0.24), transparent 42%),
-    var(--bg);
-  color: var(--text);
-  font-family: "Avenir Next", "Segoe UI", sans-serif;
-}
-
-.popup {
-  padding: 18px;
-}
-
-.hero,
-.toggle-card,
-.footer-card,
-.stat {
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  background: var(--panel);
-  backdrop-filter: blur(14px);
-  box-shadow: var(--shadow);
-}
-
-.hero {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 16px;
-  background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.12)),
-    var(--panel-strong);
-}
-
-.hero-icon {
-  width: 46px;
-  height: 46px;
-  border-radius: 15px;
-  display: grid;
-  place-items: center;
-  background: linear-gradient(135deg, var(--accent-a), var(--accent-b));
-  color: #082f49;
-}
-
-.eyebrow {
-  margin: 0;
-  font-size: 11px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-h1 {
-  margin: 3px 0 0;
-  font-size: 24px;
-  line-height: 1;
-}
-
-.toggle-card,
-.footer-card {
-  margin-top: 14px;
-  padding: 14px 16px;
-}
-
-.toggle-card {
+body { margin: 0; width: 318px; background: #181330 }
+#tc-popup #tc-badge { padding: 16px 17px 19px }
+#tc-popup .tc-brand { font-size: 16px }
+#tc-popup [data-tc-total] { font-size: 34px }
+#tc-popup .tc-caption, #tc-popup .tc-pair, #tc-popup [data-tc-mode] { font-size: 13px }
+#tc-popup label {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  margin-top: 12px;
+  border-top: 1px solid #8979ae;
+  padding-top: 12px;
+  cursor: pointer;
+  font: bold 13px monospace;
 }
-
-.card-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 700;
-}
-
-.card-copy,
-.footer-card p {
-  margin: 4px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-.stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 14px;
-}
-
-.stat {
-  padding: 14px 12px;
-}
-
-.stat p {
-  margin: 0;
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--muted);
-}
-
-.stat strong {
-  display: block;
-  margin-top: 8px;
-  font-size: 22px;
-  line-height: 1;
-}
-
-.stat-total {
-  background:
-    linear-gradient(135deg, rgba(245, 158, 11, 0.12), rgba(14, 165, 233, 0.12)),
-    var(--panel-strong);
-}
-
-.switch {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-
-.switch input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.switch-ui {
-  width: 54px;
-  height: 32px;
-  display: inline-block;
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.3);
-  border: 1px solid var(--line);
-  position: relative;
-  transition: background 160ms ease;
-}
-
-.switch-ui::after {
-  content: "";
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 24px;
+#badgeToggle {
+  appearance: none;
+  width: 42px;
   height: 24px;
+  border-radius: 16px;
+  margin: 0;
+  cursor: pointer;
+  border: 3px solid #201738;
+  background: #21183e;
+}
+#badgeToggle::before {
+  content: "";
+  display: block;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.18);
-  transition: transform 160ms ease;
+  background: #c7bae6;
 }
-
-.switch input:checked + .switch-ui {
-  background: linear-gradient(135deg, var(--accent-a), var(--accent-b));
-}
-
-.switch input:checked + .switch-ui::after {
-  transform: translateX(22px);
-}
+#badgeToggle:checked::before { transform: translateX(18px); background: #82ffdb }
+#badgeToggle:disabled { opacity: .55 }

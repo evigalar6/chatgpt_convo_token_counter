@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ChatGPT Token Counter",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "Shows OpenAI-style token counts for the current ChatGPT conversation.",
   "permissions": [
     "storage",
@@ -40,6 +40,7 @@
         "refresh-policy.js",
         "refresh-controller.js",
         "token-counting.js",
+        "dashboard.js",
         "content.js"
       ],
       "css": [

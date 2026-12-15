@@ -6,7 +6,7 @@ export function createTokenizer() {
 
   return {
     countTokens(text) {
-      return encoder.encode(text).length;
+      return encoder.encode(text, [], []).length;
     }
   };
 }

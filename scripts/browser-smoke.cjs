@@ -89,6 +89,12 @@ function conversation(id, count = 2, text) {
     assert.deepEqual(requests, [{ id: "A", turns: "1000" }]);
     console.log("PASS: real background worker and initial branch count");
 
+    await page.getByRole("button", { name: "Collapse token counter" }).click();
+    assert.equal(await page.isVisible("#tc-details"), false);
+    assert.equal(await page.locator("[data-tc-total]").textContent(), "12");
+    await page.getByRole("button", { name: "Expand token counter" }).click();
+    assert.ok(await page.isVisible("#tc-details"));
+
     // No DOM mutation: navigation occurs in the page's world, separate from the content script.
     await navigate("B");
     await ready(6);

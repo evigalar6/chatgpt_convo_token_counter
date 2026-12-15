@@ -67,3 +67,21 @@ test("the background module uses the real bundled tokenizer", async () => {
     delete global.chrome;
   }
 });
+
+test("one encoding across roles, with no stale text after a branch change", async () => {
+  const cache = new Map([["old", {}]]);
+  const stats = await countConversation(["user", "assistant"].map(role => ({role, text: "Космос"})), {
+    cache, countTexts: async texts => {
+      assert.deepEqual(texts, ["Космос"]);
+      return [3];
+    }
+  });
+  assert.deepEqual([...cache.keys()], ["Космос"]);
+  assert.equal(stats.totalTokens, 15);
+  assert.equal(stats.userTokens, stats.assistantTokens);
+});
+
+test("literal special token names are ordinary chat text", async () => {
+  const { createTokenizer } = await import("../vendor/tokenizer.mjs");
+  assert.ok(createTokenizer().countTokens("<|endoftext|>") > 1);
+});
