@@ -1,11 +1,11 @@
 {
   "name": "chatgpt-convo-token-counter",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "private": true,
   "scripts": {
     "test": "node --test",
     "test:browser": "node scripts/browser-smoke.cjs",
-    "check": "node --check conversation-pages.js && node --check refresh-policy.js && node --check refresh-controller.js && node --check token-counting.js && node --check background.mjs && node --check content.js && node --check popup.js && node --test"
+    "check": "node --check conversation-pages.js && node --check refresh-policy.js && node --check refresh-controller.js && node --check token-counting.js && node --check background.mjs && node --check dashboard.js && node --check content.js && node --check popup.js && node --test"
   },
   "dependencies": {
     "js-tiktoken": "^1.0.21"

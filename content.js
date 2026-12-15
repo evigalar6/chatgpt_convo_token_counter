@@ -1,5 +1,4 @@
 const ROOT_ID = "tc-root";
-const BADGE_ID = "tc-badge";
 const SETTINGS_KEY = "badgeVisible";
 const BACKEND_PAGE_TURNS = 1000;
 const BACKEND_FALLBACK_PAGE_TURNS = 100;
@@ -19,8 +18,9 @@ const tokenCounting = globalThis.__tokenCounterCounting;
 
 let currentStats = createEmptyStats();
 let settings = { badgeVisible: true };
-let badgeNodes;
-const turnCache = new Map();
+let dashboard;
+let turnCache = new Map();
+let cacheConversationId;
 const refreshController = globalThis.__tokenCounterRefreshController.createRefreshController({
   getConversationId,
   loadStats: collectStats,
@@ -31,6 +31,10 @@ const refreshController = globalThis.__tokenCounterRefreshController.createRefre
   backoffMs: RATE_LIMIT_BACKOFF_MS,
   debounceMs: MUTATION_DEBOUNCE_MS,
   onStats(stats) {
+    if (cacheConversationId && cacheConversationId !== getConversationId()) {
+      turnCache.clear();
+      cacheConversationId = null;
+    }
     currentStats = stats;
     renderStats();
   }
@@ -68,84 +72,17 @@ function createEmptyDebug() {
   };
 }
 
-function ensureBadge() {
-  if (document.getElementById(ROOT_ID)) {
-    return;
+function renderStats() {
+  if (!dashboard?.root.isConnected) {
+    dashboard = globalThis.__orbitDashboard.create({ floating: true });
+    document.documentElement.append(dashboard.root);
   }
-
-  const root = document.createElement("div");
-  root.id = ROOT_ID;
-  root.innerHTML = `
-    <div id="${BADGE_ID}">
-      <div class="tc-head">
-        <div class="tc-brand">
-          <div>
-            <span class="tc-label">OpenAI-style</span>
-            <span class="tc-title">Chat Tokens</span>
-          </div>
-        </div>
-        <div class="tc-total">
-          <span class="tc-value" data-tc-total>0</span>
-          <span class="tc-submeta" data-tc-total-words>0 words</span>
-        </div>
-      </div>
-      <div class="tc-grid">
-        <div class="tc-stat">
-          <span class="tc-stat-label">User</span>
-          <span class="tc-stat-value" data-tc-user>0</span>
-          <span class="tc-stat-meta" data-tc-user-words>0 words</span>
-        </div>
-        <div class="tc-stat">
-          <span class="tc-stat-label">Assistant</span>
-          <span class="tc-stat-value" data-tc-assistant>0</span>
-          <span class="tc-stat-meta" data-tc-assistant-words>0 words</span>
-        </div>
-      </div>
-      <div class="tc-footer">
-        <span data-tc-messages>0 messages</span>
-        <span class="tc-footer-mode" data-tc-mode>loading tokenizer</span>
-      </div>
-      <div class="tc-debug" data-tc-debug>Debug source: loading</div>
-    </div>
-  `;
-
-  document.documentElement.appendChild(root);
-  badgeNodes = {
-    root,
-    badge: root.querySelector(`#${BADGE_ID}`),
-    total: root.querySelector("[data-tc-total]"),
-    user: root.querySelector("[data-tc-user]"),
-    assistant: root.querySelector("[data-tc-assistant]"),
-    totalWords: root.querySelector("[data-tc-total-words]"),
-    userWords: root.querySelector("[data-tc-user-words]"),
-    assistantWords: root.querySelector("[data-tc-assistant-words]"),
-    mode: root.querySelector("[data-tc-mode]"),
-    messages: root.querySelector("[data-tc-messages]"),
-    debug: root.querySelector("[data-tc-debug]")
-  };
-
-  syncTheme();
+  dashboard.render(currentStats);
   applyVisibility();
 }
 
-function syncTheme() {
-  if (!badgeNodes?.badge) {
-    return;
-  }
-
-  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-  const documentDark =
-    document.documentElement.classList.contains("dark") ||
-    document.body?.classList.contains("dark");
-  badgeNodes.badge.classList.toggle("tc-dark", prefersDark || documentDark);
-}
-
 function applyVisibility() {
-  if (!badgeNodes?.root) {
-    return;
-  }
-
-  badgeNodes.root.classList.toggle("tc-hidden", !settings.badgeVisible);
+  if (dashboard) dashboard.root.hidden = !settings.badgeVisible;
 }
 
 function normalizeText(text) {
@@ -622,17 +559,15 @@ function countTextsInBackground(texts, signal) {
 }
 
 async function collectStats(conversationId, options) {
+  if (cacheConversationId !== conversationId) {
+    cacheConversationId = conversationId;
+    turnCache = new Map();
+  }
+  const cache = turnCache;
   const conversation = await collectConversationTurns(conversationId, options);
 
   const stats = {
     ready: conversation.source !== "unavailable",
-    totalTokens: 0,
-    userTokens: 0,
-    assistantTokens: 0,
-    totalWords: 0,
-    userWords: 0,
-    assistantWords: 0,
-    messageCount: 0,
     mode:
       conversation.source === "backend-api"
         ? "backend-api · o200k_base"
@@ -646,48 +581,11 @@ async function collectStats(conversationId, options) {
 
   const counts = await tokenCounting.countConversation(conversation.turns, {
     countTexts: countTextsInBackground,
-    cache: turnCache,
+    cache,
     signal: options.signal,
     onProgress: (done, total) => options.onProgress(`counting messages · ${done}/${total}`)
   });
   return { ...stats, ...counts, lastUpdated: Date.now() };
-}
-
-function formatCount(value) {
-  return new Intl.NumberFormat().format(value);
-}
-
-function renderStats() {
-  ensureBadge();
-  syncTheme();
-  applyVisibility();
-
-  badgeNodes.total.textContent = formatCount(currentStats.totalTokens);
-  badgeNodes.user.textContent = formatCount(currentStats.userTokens);
-  badgeNodes.assistant.textContent = formatCount(currentStats.assistantTokens);
-  badgeNodes.totalWords.textContent = `${formatCount(currentStats.totalWords)} words`;
-  badgeNodes.userWords.textContent = `${formatCount(currentStats.userWords)} words`;
-  badgeNodes.assistantWords.textContent = `${formatCount(currentStats.assistantWords)} words`;
-  badgeNodes.messages.textContent = `${formatCount(currentStats.messageCount)} messages`;
-  badgeNodes.mode.textContent = currentStats.mode || "loading tokenizer";
-  const lastError = currentStats.debug?.fallbacks?.[0];
-  badgeNodes.debug.textContent = currentStats.debug
-    ? `Debug source: ${currentStats.debug.source} · Active turns: ${currentStats.debug.turnsExported} · Raw messages: ${currentStats.debug.messagesArrayLength} · Pages: ${currentStats.debug.paginationPages} · ${!currentStats.ready ? "not ready" : currentStats.debug.partial ? "PARTIAL" : "complete"}${lastError ? ` · ${lastError}` : ""}`
-    : "Debug source: loading";
-  badgeNodes.badge.title = currentStats.debug
-    ? [
-        `Debug source: ${currentStats.debug.source}`,
-        `Active-branch turns: ${currentStats.debug.turnsExported}`,
-        `Mapping nodes: ${currentStats.debug.mappingNodes}`,
-        `Raw messages: ${currentStats.debug.messagesArrayLength}`,
-        `Pagination pages: ${currentStats.debug.paginationPages}`,
-        `Candidate: ${currentStats.debug.candidate || "none"}`,
-        `Content types: ${currentStats.debug.contentTypes || "none"}`,
-        `Completeness: ${currentStats.debug.partial ? "partial" : "complete"}`,
-        `Current node: ${currentStats.debug.currentNode || "none"}`,
-        `Fallbacks: ${currentStats.debug.fallbacks?.length ? currentStats.debug.fallbacks.join(" | ") : "none"}`
-      ].join("\n")
-    : "";
 }
 
 function updateStats(options) {
@@ -747,7 +645,6 @@ function installMessaging() {
 }
 
 async function installObservers() {
-  ensureBadge();
   await readSettings();
   renderStats();
   installMessaging();
@@ -767,7 +664,6 @@ async function installObservers() {
     characterData: true
   });
 
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncTheme);
   window.addEventListener("popstate", scheduleNavigationUpdate);
   // ChatGPT's history calls run in another JavaScript world. Check the URL as
   // well as DOM mutations so SPA navigation never depends on patching history.

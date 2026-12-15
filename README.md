@@ -1,6 +1,13 @@
 # ChatGPT Token Counter
 
-Chrome extension that adds a compact token dashboard to the top-right corner of the ChatGPT conversation screen and a popup to toggle it on or off.
+Orbit shows the token and word counts for your active ChatGPT branch in a floating badge and a matching Chrome popup.
+
+<p align="center">
+  <img src="docs/Orbit-badge.png" width="250" alt="Orbit floating badge with a satellite and a token split by speaker">
+  <img src="docs/Orbit-popup.png" width="318" alt="Orbit popup with the floating badge switch">
+</p>
+
+Both screenshots use a synthetic 1,000-message conversation.
 
 ## Current behavior
 
@@ -32,6 +39,10 @@ Navigation cancels the previous load. Cached totals belong to their conversation
 
 ## Use
 
+Press **−** to keep just the total on screen and **+** to expand it. An asterisk beside a compact count means it is pending, partial or cached. Expand the panel for the exact status and open **Diagnostics** for the data source and any errors.
+
+The mint and pink segments compare user and assistant tokens. The split excludes the three reply primer tokens included in the total. It does not measure remaining context capacity.
+
 The floating badge shows the total, user and assistant token counts, word counts, and the number of countable text messages. Its status line identifies the current loading stage or data source. Automatic updates can take up to a minute after a message changes; opening the extension popup requests a refresh, limited to once every five seconds. Use the popup's **Floating badge** toggle to show or hide the badge.
 
 Switch chats normally; the badge follows the current URL and never intentionally carries one chat's totals into another. Complete cached totals may appear immediately when returning to a previously loaded chat. Counts remain an estimate of visible text history, not a measurement of ChatGPT's actual server-side context window.
@@ -44,13 +55,13 @@ Switch chats normally; the badge follows the current URL and never intentionally
 
 ## Troubleshooting
 
-- **Stuck on loading or seeing old chat totals:** install the latest version, reload the extension, then reload the ChatGPT tab. Version 0.2.3 adds navigation cancellation, a load deadline, and background tokenization.
+- **Stuck on loading or seeing old chat totals:** install the latest version, reload the extension, then reload the ChatGPT tab. The badge follows navigation and cancels obsolete requests.
 - **Rate-limit cooldown / HTTP 429:** wait for the cooldown. Reopening the popup does not bypass it.
-- **Full conversation unavailable:** the backend could not be read and no page-state data matched this chat. The diagnostic line includes the error; the extension does not substitute a visible-DOM estimate.
+- **Full conversation unavailable:** the backend could not be read and no page-state data matched this chat. Open **Diagnostics** to see the error; the extension does not substitute a visible-DOM estimate.
 - **Tokenizer unavailable:** reload the extension first, then the ChatGPT tab. The background worker must be available for counting.
 - **Open a saved conversation:** the current page has no conversation ID yet. Open an existing chat or send the first message in a new one.
 
-All tokenization runs locally with the bundled tokenizer. No conversation text is sent to an outside token-counting service.
+The in-memory text cache reuses identical strings across both speakers and drops inactive entries on recount. Switching conversations clears the text cache while retaining aggregate results for quick navigation. All tokenization runs locally with the bundled tokenizer. No conversation text is sent to an outside token-counting service.
 
 ## Development checks
 
@@ -61,10 +72,10 @@ For a real extension smoke test, install Playwright with `npm install --no-save 
 ## Main files
 
 - `manifest.json`: MV3 manifest and popup wiring
-- `content.js`: conversation loading, parsing, caching, counting, badge rendering
+- `content.js`: conversation loading, parsing, caching, counting and messaging
 - `refresh-controller.js`, `refresh-policy.js`: navigation, cancellation, deadlines, and backend refresh limits
 - `background.mjs`, `token-counting.js`: batched background tokenization and cached totals
-- `content.css`: on-page badge styling
+- `dashboard.js`, `content.css`: shared panel rendering, pixel art and controls
 - `popup.html`, `popup.css`, `popup.js`: extension popup UI
 - `vendor/`: local tokenizer runtime files
 - `scripts/browser-smoke.cjs`: real-extension browser regression checks

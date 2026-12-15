@@ -1,167 +1,113 @@
 #tc-root {
   position: fixed;
-  top: 16px;
-  right: 16px;
-  z-index: 2147483647;
-  font-family: "Avenir Next", "Segoe UI", sans-serif;
-  pointer-events: none;
+  z-index: 2147483646;
+  top: 60px;
+  right: 14px;
+  width: min(250px, calc(100vw - 28px));
+  max-height: calc(100vh - 74px);
+  overflow: auto;
+  scrollbar-width: thin;
+  border-radius: 17px 17px 30px 17px;
+  box-shadow: 0 8px 28px #0c082c40;
 }
-
-#tc-root.tc-hidden {
-  display: none;
-}
-
+#tc-root[hidden], #tc-badge [hidden] { display: none }
+#tc-badge, #tc-badge * { box-sizing: border-box }
 #tc-badge {
-  width: 292px;
-  padding: 18px 18px 16px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  border-radius: 26px;
-  color: #0f172a;
-  background:
-    radial-gradient(circle at top right, rgba(253, 224, 71, 0.28), transparent 34%),
-    radial-gradient(circle at left center, rgba(56, 189, 248, 0.2), transparent 42%),
-    rgba(255, 255, 255, 0.88);
-  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.16);
-  backdrop-filter: blur(14px);
+  --mint: #82ffdb;
+  --pink: #ff9bc8;
+  --dim: #d4ceee;
+  color: white;
+  color-scheme: dark;
+  background: linear-gradient(140deg, #605098, #3a316b 62%, #352952);
+  border: 2px solid #191433;
+  box-shadow: inset 0 3px #9a8acf, inset 0 -5px #271e49;
+  border-radius: 17px 17px 30px 17px;
+  font: 12px/1.4 system-ui, sans-serif;
+  text-align: left;
+  letter-spacing: normal;
+  direction: ltr;
+  padding: 11px 12px 15px;
 }
-
-#tc-badge.tc-dark {
-  color: #f8fafc;
-  border-color: rgba(255, 255, 255, 0.12);
-  background:
-    radial-gradient(circle at top right, rgba(251, 191, 36, 0.2), transparent 34%),
-    radial-gradient(circle at left center, rgba(14, 165, 233, 0.2), transparent 42%),
-    rgba(15, 23, 42, 0.82);
-}
-
-.tc-head {
+#tc-badge .tc-header, #tc-badge .tc-caption {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 24px;
+  gap: 5px;
 }
-
-.tc-brand {
-  flex: 1;
-  min-width: 0;
-}
-
-.tc-label {
-  display: block;
-  font-size: 10px;
-  line-height: 1.2;
+#tc-badge .tc-brand, #tc-badge .tc-code, #tc-badge .tc-role, #tc-badge [data-tc-state] {
+  font: bold 11px/1.4 monospace;
+  letter-spacing: 1px;
   text-transform: uppercase;
-  letter-spacing: 0.12em;
-  opacity: 0.72;
 }
-
-.tc-title {
-  display: block;
-  margin-top: 8px;
-  font-size: 18px;
-  line-height: 1.08;
-  font-weight: 700;
+#tc-badge .tc-brand { font-size: 13px; text-shadow: 1px 2px #211839 }
+#tc-badge .tc-brand span { color: #c7baff }
+#tc-badge .tc-brand::before {
+  content: "";
+  display: inline-block;
+  background: var(--mint);
+  width: 6px;
+  height: 6px;
+  margin: 0 7px 2px 0;
+  box-shadow: 0 0 8px var(--mint);
 }
-
-.tc-total {
-  text-align: right;
-  flex-shrink: 0;
-}
-
-.tc-value {
-  display: block;
-  font-size: 30px;
-  line-height: 0.95;
-  font-weight: 800;
-}
-
-.tc-submeta {
-  display: block;
-  margin-top: 12px;
-  font-size: 10px;
-  opacity: 0.64;
-}
-
-.tc-grid {
+#tc-badge button {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 18px;
+  place-content: center;
+  font: bold 18px monospace;
+  background: var(--pink);
+  color: #201639;
+  border: 2px solid #191433;
+  box-shadow: 0 2px #191433, inset 0 2px #ffd5eb;
+  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  cursor: pointer;
 }
-
-.tc-stat {
-  padding: 16px 18px 14px;
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-}
-
-#tc-badge.tc-dark .tc-stat {
-  background: rgba(15, 23, 42, 0.28);
-  border-color: rgba(255, 255, 255, 0.08);
-}
-
-.tc-stat-label {
+#tc-badge button:hover { filter: brightness(1.12) }
+#tc-badge :focus-visible { outline: 2px solid #ffe789; outline-offset: 2px }
+#tc-badge canvas {
   display: block;
-  font-size: 12px;
-  opacity: 0.72;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+  border: 4px solid #191530;
+  border-radius: 10px 10px 0 0;
+  margin-top: 9px;
 }
-
-.tc-stat-value {
-  display: block;
-  margin-top: 10px;
-  font-size: 22px;
-  line-height: 1;
-  font-weight: 700;
+#tc-badge .tc-screen {
+  background: #191530;
+  border-radius: 0 0 10px 10px;
+  padding: 6px 12px 12px;
+  margin-bottom: 10px;
+  box-shadow: 0 2px #8879b9;
 }
-
-.tc-stat-meta {
-  display: block;
-  margin-top: 10px;
-  font-size: 10px;
-  opacity: 0.64;
+#tc-badge .tc-caption, #tc-badge .tc-pair { color: var(--dim); font-size: 11px }
+#tc-badge [data-tc-total] { font: bold 29px/1.2 monospace; letter-spacing: -1px }
+#tc-badge .tc-meter {
+  margin: 8px 0;
+  background: var(--pink);
+  height: 7px;
+  mask-image: repeating-linear-gradient(90deg, black 0 8%, transparent 8% 10%);
+  -webkit-mask-image: repeating-linear-gradient(90deg, black 0 8%, transparent 8% 10%);
 }
-
-.tc-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  gap: 12px;
-  margin-top: 18px;
-  font-size: 11px;
-  opacity: 0.72;
-}
-
-.tc-footer-mode {
-  text-align: right;
-  max-width: 180px;
+#tc-badge .tc-meter i { display: block; height: 100%; background: var(--mint) }
+#tc-badge .tc-empty { background: #443961 }
+#tc-badge .tc-pair { display: grid; grid-template-columns: 1fr 1fr }
+#tc-badge .tc-pair div:last-child { text-align: right }
+#tc-badge strong { display: block; color: white; font: bold 16px/1.4 monospace }
+#tc-badge .tc-role, #tc-badge [data-tc-state] { color: var(--mint) }
+#tc-badge .tc-pair div:last-child .tc-role { color: var(--pink) }
+:is([data-state=Pending],[data-state=Partial],[data-state=Cached]) #tc-badge [data-tc-state] { color: #ffdc92 }
+#tc-badge [data-tc-mode], #tc-badge details {
+  margin-top: 5px;
+  font: 11px/1.45 monospace;
   overflow-wrap: anywhere;
 }
-
-.tc-debug {
-  margin-top: 10px;
-  font-size: 9px;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-  opacity: 0.56;
-}
-
-@media (max-width: 640px) {
-  #tc-root {
-    top: 12px;
-    right: 12px;
-  }
-
-  #tc-badge {
-    width: 250px;
-    padding: 16px 16px 14px;
-  }
-
-  .tc-value {
-    font-size: 26px;
-  }
-
-  .tc-title {
-    font-size: 16px;
-  }
-}
+#tc-badge summary { display: list-item; cursor: pointer; color: var(--dim) }
+#tc-badge [data-tc-debug] { white-space: pre-wrap; padding-block: 6px }
+#tc-root.tc-compact, #tc-root.tc-compact #tc-badge { border-radius: 16px }
+#tc-root.tc-compact #tc-badge { padding-block: 7px 11px }
+#tc-root.tc-compact .tc-brand { font-size: 10px; letter-spacing: 0 }
+#tc-root.tc-compact [data-tc-total] { font-size: 16px }
+#tc-root.tc-compact:not([data-state=Complete]) [data-tc-total]::after { content: "*"; color: #ffdc92 }
